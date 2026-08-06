@@ -105,15 +105,21 @@ type ListUserRewardRecordsResp struct {
 }
 
 type UserRewardSummaryResp struct {
-	UserAddress          string `json:"user_address"`
-	AllocatedAmount      uint64 `json:"allocated_amount"`
-	ClaimedAmount        uint64 `json:"claimed_amount"`
-	ClaimedStakeReward   uint64 `json:"claimed_stake_reward"`
-	ClaimedIndexerReward uint64 `json:"claimed_indexer_reward"`
-	PendingClaimedAmount uint64 `json:"pending_claimed_amount"`
-	ClaimableAmount      uint64 `json:"claimable_amount"`
-	RequestedAmount      uint64 `json:"requested_amount"`
-	CanClaim             bool   `json:"can_claim"`
+	UserAddress                 string `json:"user_address"`
+	AllocatedAmount             uint64 `json:"allocated_amount"`
+	AllocatedStakeReward        uint64 `json:"allocated_stake_reward"`
+	AllocatedIndexerReward      uint64 `json:"allocated_indexer_reward"`
+	ClaimedAmount               uint64 `json:"claimed_amount"`
+	ClaimedStakeReward          uint64 `json:"claimed_stake_reward"`
+	ClaimedIndexerReward        uint64 `json:"claimed_indexer_reward"`
+	PendingClaimedAmount        uint64 `json:"pending_claimed_amount"`
+	PendingClaimedStakeReward   uint64 `json:"pending_claimed_stake_reward"`
+	PendingClaimedIndexerReward uint64 `json:"pending_claimed_indexer_reward"`
+	ClaimableAmount             uint64 `json:"claimable_amount"`
+	ClaimableStakeReward        uint64 `json:"claimable_stake_reward"`
+	ClaimableIndexerReward      uint64 `json:"claimable_indexer_reward"`
+	RequestedAmount             uint64 `json:"requested_amount"`
+	CanClaim                    bool   `json:"can_claim"`
 }
 
 type IndexerStatusResp struct {

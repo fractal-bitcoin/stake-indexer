@@ -1131,22 +1131,41 @@ func GetUserRewardSummary(c *gin.Context) (rData ResponseData, err error) {
 		rData.Msg = err.Error()
 		return rData, err
 	}
-	claimableAmount := calculateClaimableRewardAmount(balance.AllocatedAmount, balance.ClaimedAmount, balance.PendingClaimedAmount)
+	allocatedAmount := balance.Stake.AllocatedAmount + balance.Indexer.AllocatedAmount
+	claimedAmount := balance.Stake.ClaimedAmount + balance.Indexer.ClaimedAmount
+	pendingClaimedAmount := balance.Stake.PendingClaimedAmount + balance.Indexer.PendingClaimedAmount
+	claimableStakeReward := calculateClaimableRewardAmount(
+		balance.Stake.AllocatedAmount,
+		balance.Stake.ClaimedAmount,
+		balance.Stake.PendingClaimedAmount,
+	)
+	claimableIndexerReward := calculateClaimableRewardAmount(
+		balance.Indexer.AllocatedAmount,
+		balance.Indexer.ClaimedAmount,
+		balance.Indexer.PendingClaimedAmount,
+	)
+	claimableAmount := calculateClaimableRewardAmount(allocatedAmount, claimedAmount, pendingClaimedAmount)
 	canClaim := claimableAmount > 0
 	if hasRequestedAmount {
 		canClaim = requestedAmount <= claimableAmount
 	}
 
 	rData.Data = UserRewardSummaryResp{
-		UserAddress:          userAddress,
-		AllocatedAmount:      balance.AllocatedAmount,
-		ClaimedAmount:        balance.ClaimedAmount,
-		ClaimedStakeReward:   balance.ClaimedStakeReward,
-		ClaimedIndexerReward: balance.ClaimedIndexerReward,
-		PendingClaimedAmount: balance.PendingClaimedAmount,
-		ClaimableAmount:      claimableAmount,
-		RequestedAmount:      requestedAmount,
-		CanClaim:             canClaim,
+		UserAddress:                 userAddress,
+		AllocatedAmount:             allocatedAmount,
+		AllocatedStakeReward:        balance.Stake.AllocatedAmount,
+		AllocatedIndexerReward:      balance.Indexer.AllocatedAmount,
+		ClaimedAmount:               claimedAmount,
+		ClaimedStakeReward:          balance.Stake.ClaimedAmount,
+		ClaimedIndexerReward:        balance.Indexer.ClaimedAmount,
+		PendingClaimedAmount:        pendingClaimedAmount,
+		PendingClaimedStakeReward:   balance.Stake.PendingClaimedAmount,
+		PendingClaimedIndexerReward: balance.Indexer.PendingClaimedAmount,
+		ClaimableAmount:             claimableAmount,
+		ClaimableStakeReward:        claimableStakeReward,
+		ClaimableIndexerReward:      claimableIndexerReward,
+		RequestedAmount:             requestedAmount,
+		CanClaim:                    canClaim,
 	}
 	return rData, nil
 }

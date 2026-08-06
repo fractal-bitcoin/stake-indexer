@@ -30,9 +30,15 @@ func TestCalculateClaimableRewardAmount(t *testing.T) {
 
 func TestUserRewardSummaryRespIncludesClaimTypeBreakdown(t *testing.T) {
 	encoded, err := json.Marshal(UserRewardSummaryResp{
-		ClaimedAmount:        100,
-		ClaimedStakeReward:   40,
-		ClaimedIndexerReward: 60,
+		AllocatedAmount:        160,
+		AllocatedStakeReward:   70,
+		AllocatedIndexerReward: 90,
+		ClaimedAmount:          100,
+		ClaimedStakeReward:     40,
+		ClaimedIndexerReward:   60,
+		ClaimableAmount:        60,
+		ClaimableStakeReward:   30,
+		ClaimableIndexerReward: 30,
 	})
 	if err != nil {
 		t.Fatalf("marshal user reward summary response: %v", err)
@@ -43,9 +49,15 @@ func TestUserRewardSummaryRespIncludesClaimTypeBreakdown(t *testing.T) {
 		t.Fatalf("decode user reward summary response: %v", err)
 	}
 	for field, want := range map[string]uint64{
-		"claimed_amount":         100,
-		"claimed_stake_reward":   40,
-		"claimed_indexer_reward": 60,
+		"allocated_amount":         160,
+		"allocated_stake_reward":   70,
+		"allocated_indexer_reward": 90,
+		"claimed_amount":           100,
+		"claimed_stake_reward":     40,
+		"claimed_indexer_reward":   60,
+		"claimable_amount":         60,
+		"claimable_stake_reward":   30,
+		"claimable_indexer_reward": 30,
 	} {
 		var got uint64
 		if err := json.Unmarshal(data[field], &got); err != nil {

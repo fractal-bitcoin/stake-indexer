@@ -278,7 +278,7 @@ Notes:
 
 ### `GET /users/:address/reward-summary`
 
-Returns the reward balance used to decide whether a payout may be signed.
+Returns the reward balance used to decide whether a payout may be signed. The path address is treated as the reward recipient: ordinary staking rewards are matched directly by address, while indexer rewards are matched through indexers whose immutable `reward_address` equals the path address.
 
 #### Path Parameters
 
@@ -294,11 +294,17 @@ Returns the reward balance used to decide whether a payout may be signed.
 
 - `user_address`
 - `allocated_amount`: total persisted reward allocation for the address
+- `allocated_stake_reward`: persisted allocations earned as an ordinary staker
+- `allocated_indexer_reward`: persisted allocations for indexers bound to the address as `reward_address`
 - `claimed_amount`: total amount from confirmed claim transactions; the sum of `claimed_stake_reward` and `claimed_indexer_reward`
 - `claimed_stake_reward`: confirmed rewards claimed for staking
-- `claimed_indexer_reward`: confirmed rewards claimed as an indexer
+- `claimed_indexer_reward`: confirmed rewards claimed by indexers bound to the address as `reward_address`
 - `pending_claimed_amount`: total amount from valid unconfirmed claim transactions
+- `pending_claimed_stake_reward`: valid unconfirmed staking claims
+- `pending_claimed_indexer_reward`: valid unconfirmed claims for indexers bound to the address as `reward_address`
 - `claimable_amount`: `max(allocated_amount - claimed_amount - pending_claimed_amount, 0)`
+- `claimable_stake_reward`: claimable amount from ordinary staking rewards
+- `claimable_indexer_reward`: claimable amount from indexer rewards
 - `requested_amount`: the validated `amount` query parameter, or `0` when omitted
 - `can_claim`: when `amount` is supplied, whether it is no greater than `claimable_amount`; otherwise whether any amount is claimable
 
