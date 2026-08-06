@@ -77,6 +77,7 @@ Primary runtime settings include:
 - `state_api_base_url`
 - `state_api_auth`
 - `state_api_timeout`
+- `early_supporter_rewards_file`
 - `reward_claim_sender_address_keys`
 - `indexer_allowlist_windows`
 - `reward_release_tiers`

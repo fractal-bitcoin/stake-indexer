@@ -191,10 +191,10 @@ func RunProtocolSync(deps SyncDeps, tipHeight uint32) (ProtocolSyncStats, error)
 				currentEventTxIDs[event.TxID] = struct{}{}
 				continue
 			}
-			if pgdb.IsEarlySupporterClaimRewardType(item.RewardType) {
-				continue
-			}
-			event.UserAddress, event.Amount = item.UserAddress, item.Amount
+			event.UserAddress = item.UserAddress
+			event.IndexerID = item.IndexerID
+			event.RewardType = item.RewardType
+			event.Amount = item.Amount
 			events = append(events, event)
 			currentEventTxIDs[event.TxID] = struct{}{}
 		case protocolparser.TagAllocatRatio:

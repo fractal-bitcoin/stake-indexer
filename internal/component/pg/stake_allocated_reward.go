@@ -26,10 +26,11 @@ type StakeAllocatedReward struct {
 }
 
 const (
-	StakeRewardTypeStake                       = "stake"
-	StakeRewardTypeIndexer                     = "indexer"
-	StakeRewardTypeEarlySupporterRewardStake   = "early_supporter_reward_stake"
-	StakeRewardTypeEarlySupporterRewardIndexer = "early_supporter_reward_indexer"
+	StakeRewardTypeStake                              = "stake"
+	StakeRewardTypeIndexer                            = "indexer"
+	StakeRewardTypeEarlySupporterRewardStake          = "early_supporter_reward_stake"
+	StakeRewardTypeEarlySupporterRewardIndexer        = "early_supporter_reward_indexer"
+	EarlySupporterRewardAllocationHeight       uint32 = 0
 )
 
 func IsStandardClaimRewardType(rewardType string) bool {
@@ -225,6 +226,43 @@ func UpsertStakeAllocatedRewardBatch(ctx context.Context, items []StakeAllocated
 
 	if err := tx.Commit(); err != nil {
 		return fmt.Errorf("commit upsert stake allocated rewards tx failed: %w", err)
+	}
+	return nil
+}
+
+// ReplaceEarlySupporterAllocatedRewards atomically replaces static campaign allocations.
+func ReplaceEarlySupporterAllocatedRewards(ctx context.Context, items []StakeAllocatedReward) error {
+	if StakeDB == nil {
+		return nil
+	}
+
+	tx, err := StakeDB.BeginTx(ctx, nil)
+	if err != nil {
+		return fmt.Errorf("begin replace early supporter allocated rewards tx failed: %w", err)
+	}
+	defer tx.Rollback()
+
+	const deleteSQL = `
+DELETE FROM stake_allocated_rewards
+WHERE height = $1 AND reward_type IN ($2, $3)`
+	if _, err := tx.ExecContext(
+		ctx,
+		deleteSQL,
+		EarlySupporterRewardAllocationHeight,
+		StakeRewardTypeEarlySupporterRewardStake,
+		StakeRewardTypeEarlySupporterRewardIndexer,
+	); err != nil {
+		return fmt.Errorf("delete early supporter allocated rewards failed: %w", err)
+	}
+
+	for _, item := range items {
+		if err := upsertStakeAllocatedReward(ctx, tx, item); err != nil {
+			return err
+		}
+	}
+
+	if err := tx.Commit(); err != nil {
+		return fmt.Errorf("commit replace early supporter allocated rewards tx failed: %w", err)
 	}
 	return nil
 }

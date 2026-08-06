@@ -296,15 +296,27 @@ Returns the reward balance used to decide whether a payout may be signed. The pa
 - `allocated_amount`: total persisted reward allocation for the address
 - `allocated_stake_reward`: persisted allocations earned as an ordinary staker
 - `allocated_indexer_reward`: persisted allocations for indexers bound to the address as `reward_address`
-- `claimed_amount`: total amount from confirmed claim transactions; the sum of `claimed_stake_reward` and `claimed_indexer_reward`
+- `allocated_early_supporter_reward`: static early-supporter allocations, including its stake and indexer components
+- `allocated_early_supporter_stake_reward`: early-supporter allocations for the address
+- `allocated_early_supporter_indexer_reward`: early-supporter allocations for indexers bound to the address as `reward_address`
+- `claimed_amount`: total amount from confirmed claim transactions, including early-supporter claims
 - `claimed_stake_reward`: confirmed rewards claimed for staking
 - `claimed_indexer_reward`: confirmed rewards claimed by indexers bound to the address as `reward_address`
+- `claimed_early_supporter_reward`: confirmed early-supporter claims, including its stake and indexer components
+- `claimed_early_supporter_stake_reward`: confirmed early-supporter claims for the address
+- `claimed_early_supporter_indexer_reward`: confirmed early-supporter claims for indexers bound to the address as `reward_address`
 - `pending_claimed_amount`: total amount from valid unconfirmed claim transactions
 - `pending_claimed_stake_reward`: valid unconfirmed staking claims
 - `pending_claimed_indexer_reward`: valid unconfirmed claims for indexers bound to the address as `reward_address`
+- `pending_claimed_early_supporter_reward`: valid unconfirmed early-supporter claims
+- `pending_claimed_early_supporter_stake_reward`: valid unconfirmed early-supporter claims for the address
+- `pending_claimed_early_supporter_indexer_reward`: valid unconfirmed early-supporter claims for indexers bound to the address as `reward_address`
 - `claimable_amount`: `max(allocated_amount - claimed_amount - pending_claimed_amount, 0)`
 - `claimable_stake_reward`: claimable amount from ordinary staking rewards
 - `claimable_indexer_reward`: claimable amount from indexer rewards
+- `claimable_early_supporter_reward`: claimable amount from static early-supporter allocations
+- `claimable_early_supporter_stake_reward`: claimable early-supporter amount for the address
+- `claimable_early_supporter_indexer_reward`: claimable early-supporter amount for indexers bound to the address as `reward_address`
 - `requested_amount`: the validated `amount` query parameter, or `0` when omitted
 - `can_claim`: when `amount` is supplied, whether it is no greater than `claimable_amount`; otherwise whether any amount is claimable
 

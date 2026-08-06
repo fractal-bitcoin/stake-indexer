@@ -59,6 +59,7 @@ Core runtime settings live in `conf/config.yaml`, including:
 - `start_reward_height`
 - `state_api_base_url`
 - `state_api_auth`
+- `early_supporter_rewards_file`
 - `reward_claim_sender_address_keys`
 - `indexer_allowlist_windows`
 - `reward_release_tiers`
@@ -69,6 +70,7 @@ Connection settings are split by dependency:
 - `conf/pg.yaml`: PostgreSQL DSN or structured connection fields
 - `conf/rdb_balance.yaml`: Redis connection for balance state
 - `conf/rdb_utxo.yaml`: Redis connection for UTXO state
+- `conf/early_supporter_rewards.yaml`: static early-supporter reward allocations (`reward_address`, satoshi `amount`, optional `indexer_id`)
 
 The checked-in configuration files are bootstrap examples. Replace endpoints,
 credentials, and network-specific values before production use.

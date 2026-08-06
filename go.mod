@@ -17,6 +17,7 @@ require (
 	github.com/ybbus/jsonrpc v2.1.2+incompatible
 	go.uber.org/zap v1.16.0
 	golang.org/x/crypto v0.51.0
+	gopkg.in/yaml.v2 v2.4.0
 )
 
 require (
@@ -59,5 +60,4 @@ require (
 	golang.org/x/text v0.37.0 // indirect
 	google.golang.org/protobuf v1.28.0 // indirect
 	gopkg.in/ini.v1 v1.51.0 // indirect
-	gopkg.in/yaml.v2 v2.4.0 // indirect
 )

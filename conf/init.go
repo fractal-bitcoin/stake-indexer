@@ -43,6 +43,7 @@ type StakeRewardConfigInfo struct {
 	StateAPIBaseURL              string
 	StateAPIAuth                 string
 	StateAPITimeout              time.Duration
+	EarlySupporterRewardsFile    string
 	RewardClaimSenderAddressKeys []string
 	FixLegacyIndexerClaimRewards bool
 	IndexerAllowlistWindows      []IndexerAllowlistWindow
@@ -86,6 +87,7 @@ func DefaultConfig() StakeRewardConfigInfo {
 		IndexStartHeight:             1760000,
 		StartRewardHeight:            1764000,
 		StateAPITimeout:              5 * time.Second,
+		EarlySupporterRewardsFile:    "conf/early_supporter_rewards.yaml",
 		RewardClaimSenderAddressKeys: nil,
 		FixLegacyIndexerClaimRewards: true,
 		IndexerAllowlistWindows:      nil,
@@ -162,6 +164,9 @@ func Load(configFile string) (StakeRewardConfigInfo, error) {
 	cfg.StateAPIAuth = strings.TrimSpace(vp.GetString("state_api_auth"))
 	if timeout := vp.GetDuration("state_api_timeout"); timeout > 0 {
 		cfg.StateAPITimeout = timeout
+	}
+	if rewardsFile := strings.TrimSpace(vp.GetString("early_supporter_rewards_file")); rewardsFile != "" {
+		cfg.EarlySupporterRewardsFile = rewardsFile
 	}
 	cfg.RewardClaimSenderAddressKeys = normalizeStringSlice(vp.GetStringSlice("reward_claim_sender_address_keys"))
 	if vp.IsSet("fix_legacy_indexer_claim_rewards") {

@@ -30,15 +30,24 @@ func TestCalculateClaimableRewardAmount(t *testing.T) {
 
 func TestUserRewardSummaryRespIncludesClaimTypeBreakdown(t *testing.T) {
 	encoded, err := json.Marshal(UserRewardSummaryResp{
-		AllocatedAmount:        160,
-		AllocatedStakeReward:   70,
-		AllocatedIndexerReward: 90,
-		ClaimedAmount:          100,
-		ClaimedStakeReward:     40,
-		ClaimedIndexerReward:   60,
-		ClaimableAmount:        60,
-		ClaimableStakeReward:   30,
-		ClaimableIndexerReward: 30,
+		AllocatedAmount:                      210,
+		AllocatedStakeReward:                 70,
+		AllocatedIndexerReward:               90,
+		AllocatedEarlySupporterReward:        50,
+		AllocatedEarlySupporterStakeReward:   20,
+		AllocatedEarlySupporterIndexerReward: 30,
+		ClaimedAmount:                        110,
+		ClaimedStakeReward:                   40,
+		ClaimedIndexerReward:                 60,
+		ClaimedEarlySupporterReward:          10,
+		ClaimedEarlySupporterStakeReward:     4,
+		ClaimedEarlySupporterIndexerReward:   6,
+		ClaimableAmount:                      100,
+		ClaimableStakeReward:                 30,
+		ClaimableIndexerReward:               30,
+		ClaimableEarlySupporterReward:        40,
+		ClaimableEarlySupporterStakeReward:   16,
+		ClaimableEarlySupporterIndexerReward: 24,
 	})
 	if err != nil {
 		t.Fatalf("marshal user reward summary response: %v", err)
@@ -49,15 +58,24 @@ func TestUserRewardSummaryRespIncludesClaimTypeBreakdown(t *testing.T) {
 		t.Fatalf("decode user reward summary response: %v", err)
 	}
 	for field, want := range map[string]uint64{
-		"allocated_amount":         160,
-		"allocated_stake_reward":   70,
-		"allocated_indexer_reward": 90,
-		"claimed_amount":           100,
-		"claimed_stake_reward":     40,
-		"claimed_indexer_reward":   60,
-		"claimable_amount":         60,
-		"claimable_stake_reward":   30,
-		"claimable_indexer_reward": 30,
+		"allocated_amount":                         210,
+		"allocated_stake_reward":                   70,
+		"allocated_indexer_reward":                 90,
+		"allocated_early_supporter_reward":         50,
+		"allocated_early_supporter_stake_reward":   20,
+		"allocated_early_supporter_indexer_reward": 30,
+		"claimed_amount":                           110,
+		"claimed_stake_reward":                     40,
+		"claimed_indexer_reward":                   60,
+		"claimed_early_supporter_reward":           10,
+		"claimed_early_supporter_stake_reward":     4,
+		"claimed_early_supporter_indexer_reward":   6,
+		"claimable_amount":                         100,
+		"claimable_stake_reward":                   30,
+		"claimable_indexer_reward":                 30,
+		"claimable_early_supporter_reward":         40,
+		"claimable_early_supporter_stake_reward":   16,
+		"claimable_early_supporter_indexer_reward": 24,
 	} {
 		var got uint64
 		if err := json.Unmarshal(data[field], &got); err != nil {

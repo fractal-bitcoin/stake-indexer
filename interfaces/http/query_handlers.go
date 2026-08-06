@@ -1131,9 +1131,12 @@ func GetUserRewardSummary(c *gin.Context) (rData ResponseData, err error) {
 		rData.Msg = err.Error()
 		return rData, err
 	}
-	allocatedAmount := balance.Stake.AllocatedAmount + balance.Indexer.AllocatedAmount
-	claimedAmount := balance.Stake.ClaimedAmount + balance.Indexer.ClaimedAmount
-	pendingClaimedAmount := balance.Stake.PendingClaimedAmount + balance.Indexer.PendingClaimedAmount
+	earlySupporterAllocatedAmount := balance.EarlySupporterStake.AllocatedAmount + balance.EarlySupporterIndexer.AllocatedAmount
+	earlySupporterClaimedAmount := balance.EarlySupporterStake.ClaimedAmount + balance.EarlySupporterIndexer.ClaimedAmount
+	earlySupporterPendingClaimedAmount := balance.EarlySupporterStake.PendingClaimedAmount + balance.EarlySupporterIndexer.PendingClaimedAmount
+	allocatedAmount := balance.Stake.AllocatedAmount + balance.Indexer.AllocatedAmount + earlySupporterAllocatedAmount
+	claimedAmount := balance.Stake.ClaimedAmount + balance.Indexer.ClaimedAmount + earlySupporterClaimedAmount
+	pendingClaimedAmount := balance.Stake.PendingClaimedAmount + balance.Indexer.PendingClaimedAmount + earlySupporterPendingClaimedAmount
 	claimableStakeReward := calculateClaimableRewardAmount(
 		balance.Stake.AllocatedAmount,
 		balance.Stake.ClaimedAmount,
@@ -1144,6 +1147,17 @@ func GetUserRewardSummary(c *gin.Context) (rData ResponseData, err error) {
 		balance.Indexer.ClaimedAmount,
 		balance.Indexer.PendingClaimedAmount,
 	)
+	claimableEarlySupporterStakeReward := calculateClaimableRewardAmount(
+		balance.EarlySupporterStake.AllocatedAmount,
+		balance.EarlySupporterStake.ClaimedAmount,
+		balance.EarlySupporterStake.PendingClaimedAmount,
+	)
+	claimableEarlySupporterIndexerReward := calculateClaimableRewardAmount(
+		balance.EarlySupporterIndexer.AllocatedAmount,
+		balance.EarlySupporterIndexer.ClaimedAmount,
+		balance.EarlySupporterIndexer.PendingClaimedAmount,
+	)
+	claimableEarlySupporterReward := claimableEarlySupporterStakeReward + claimableEarlySupporterIndexerReward
 	claimableAmount := calculateClaimableRewardAmount(allocatedAmount, claimedAmount, pendingClaimedAmount)
 	canClaim := claimableAmount > 0
 	if hasRequestedAmount {
@@ -1151,21 +1165,33 @@ func GetUserRewardSummary(c *gin.Context) (rData ResponseData, err error) {
 	}
 
 	rData.Data = UserRewardSummaryResp{
-		UserAddress:                 userAddress,
-		AllocatedAmount:             allocatedAmount,
-		AllocatedStakeReward:        balance.Stake.AllocatedAmount,
-		AllocatedIndexerReward:      balance.Indexer.AllocatedAmount,
-		ClaimedAmount:               claimedAmount,
-		ClaimedStakeReward:          balance.Stake.ClaimedAmount,
-		ClaimedIndexerReward:        balance.Indexer.ClaimedAmount,
-		PendingClaimedAmount:        pendingClaimedAmount,
-		PendingClaimedStakeReward:   balance.Stake.PendingClaimedAmount,
-		PendingClaimedIndexerReward: balance.Indexer.PendingClaimedAmount,
-		ClaimableAmount:             claimableAmount,
-		ClaimableStakeReward:        claimableStakeReward,
-		ClaimableIndexerReward:      claimableIndexerReward,
-		RequestedAmount:             requestedAmount,
-		CanClaim:                    canClaim,
+		UserAddress:                               userAddress,
+		AllocatedAmount:                           allocatedAmount,
+		AllocatedStakeReward:                      balance.Stake.AllocatedAmount,
+		AllocatedIndexerReward:                    balance.Indexer.AllocatedAmount,
+		AllocatedEarlySupporterReward:             earlySupporterAllocatedAmount,
+		AllocatedEarlySupporterStakeReward:        balance.EarlySupporterStake.AllocatedAmount,
+		AllocatedEarlySupporterIndexerReward:      balance.EarlySupporterIndexer.AllocatedAmount,
+		ClaimedAmount:                             claimedAmount,
+		ClaimedStakeReward:                        balance.Stake.ClaimedAmount,
+		ClaimedIndexerReward:                      balance.Indexer.ClaimedAmount,
+		ClaimedEarlySupporterReward:               earlySupporterClaimedAmount,
+		ClaimedEarlySupporterStakeReward:          balance.EarlySupporterStake.ClaimedAmount,
+		ClaimedEarlySupporterIndexerReward:        balance.EarlySupporterIndexer.ClaimedAmount,
+		PendingClaimedAmount:                      pendingClaimedAmount,
+		PendingClaimedStakeReward:                 balance.Stake.PendingClaimedAmount,
+		PendingClaimedIndexerReward:               balance.Indexer.PendingClaimedAmount,
+		PendingClaimedEarlySupporterReward:        earlySupporterPendingClaimedAmount,
+		PendingClaimedEarlySupporterStakeReward:   balance.EarlySupporterStake.PendingClaimedAmount,
+		PendingClaimedEarlySupporterIndexerReward: balance.EarlySupporterIndexer.PendingClaimedAmount,
+		ClaimableAmount:                           claimableAmount,
+		ClaimableStakeReward:                      claimableStakeReward,
+		ClaimableIndexerReward:                    claimableIndexerReward,
+		ClaimableEarlySupporterReward:             claimableEarlySupporterReward,
+		ClaimableEarlySupporterStakeReward:        claimableEarlySupporterStakeReward,
+		ClaimableEarlySupporterIndexerReward:      claimableEarlySupporterIndexerReward,
+		RequestedAmount:                           requestedAmount,
+		CanClaim:                                  canClaim,
 	}
 	return rData, nil
 }
@@ -1395,6 +1421,7 @@ func GetMempoolProtocolTxs(c *gin.Context) (rData ResponseData, err error) {
 			UserAddress:        item.UserAddress,
 			RewardAddress:      item.RewardAddress,
 			StakeAddress:       item.StakeAddress,
+			RewardType:         item.RewardType,
 			Amount:             item.Amount,
 			IndexRatio:         item.IndexRatio,
 			IndexerName:        item.IndexerName,
