@@ -74,6 +74,8 @@ func defaultRewardReleaseTiers() []RewardReleaseTier {
 
 func DefaultConfig() StakeRewardConfigInfo {
 	return StakeRewardConfigInfo{
+		RetryInterval:                10,
+		LoopInterval:                 10,
 		BatchBlockCount:              500,
 		SlowLagBlocks:                20160,
 		ProofWindow:                  20160,

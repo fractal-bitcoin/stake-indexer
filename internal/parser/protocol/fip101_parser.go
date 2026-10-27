@@ -70,20 +70,7 @@ func ParseProtocolTxFromModelTx(tx *model.Tx, txIdx uint32, blockHeight int64) (
 	}
 
 	if payload, content, ok := parseFIP101ClaimRewardFromOutputs(&txSnapshot); ok {
-		event := &pgdb.FIP101InscriptionEvent{
-			TxID:               tx.TxIdHex,
-			Op:                 payloadTagToOperation(payload.Tag),
-			Height:             blockHeight,
-			InscriptionContent: content,
-			BizInvalidFlags:    0,
-			TxIdx:              txIdx,
-		}
-		populateInscriptionEvent(event, payload, "", &txSnapshot)
-		return &ParsedProtocolTx{
-			Snapshot: txSnapshot,
-			Payload:  payload,
-			Event:    event,
-		}, nil
+		return buildParsedProtocolTx(txSnapshot, payload, "", content, blockHeight), nil
 	}
 
 	payload, actorAddress, bodyCBOR, err := parseStrictFIP101InscriptionFromTx(tx)
@@ -91,21 +78,41 @@ func ParseProtocolTxFromModelTx(tx *model.Tx, txIdx uint32, blockHeight int64) (
 		return nil, err
 	}
 
+	return buildParsedProtocolTx(txSnapshot, payload, actorAddress, string(bodyCBOR), blockHeight), nil
+}
+
+// Protocol text is persisted in PostgreSQL TEXT, which cannot contain NUL.
+// Check the original bytes before any trimming, truncation, or field parsing.
+func validProtocolText(raw []byte) bool {
+	return utf8.Valid(raw) && bytes.IndexByte(raw, 0) < 0
+}
+
+func buildParsedProtocolTx(txSnapshot TxSnapshot, payload *OpReturnPayload, actorAddress, content string, blockHeight int64) *ParsedProtocolTx {
 	event := &pgdb.FIP101InscriptionEvent{
-		TxID:               tx.TxIdHex,
+		TxID:               txSnapshot.TxID,
 		Op:                 payloadTagToOperation(payload.Tag),
 		Height:             blockHeight,
-		InscriptionContent: string(bodyCBOR),
+		InscriptionContent: content,
 		BizInvalidFlags:    0,
-		TxIdx:              txIdx,
+		TxIdx:              txSnapshot.TxIdx,
 	}
 	populateInscriptionEvent(event, payload, actorAddress, &txSnapshot)
+	// Keep unsafe event fields out of both block and mempool business processing.
+	for _, text := range []string{
+		event.TxID, event.Op, event.InscriptionContent, event.IndexerID,
+		event.UserAddress, event.RewardAddress, event.StakeAddress,
+		event.IndexerName, event.ProveDataHash,
+	} {
+		if !validProtocolText([]byte(text)) {
+			return nil
+		}
+	}
 
 	return &ParsedProtocolTx{
 		Snapshot: txSnapshot,
 		Payload:  payload,
 		Event:    event,
-	}, nil
+	}
 }
 
 func populateInscriptionEvent(event *pgdb.FIP101InscriptionEvent, payload *OpReturnPayload, actorAddress string, tx *TxSnapshot) {
@@ -255,6 +262,9 @@ func opReturnSinglePushText(pkScript []byte) (string, bool) {
 
 	data, next, ok := readScriptPushData(pkScript, offset)
 	if !ok || next != len(pkScript) {
+		return "", false
+	}
+	if !validProtocolText(data) {
 		return "", false
 	}
 	return string(data), true
@@ -410,8 +420,8 @@ func extractActorPubKeyAndAddressTypeFromTapScript(tapScript []byte) ([]byte, st
 }
 
 func ParseFIP101PayloadFromCSV(raw []byte, actorPubKey []byte, actorAddress string, actorAddressType string) (*OpReturnPayload, json.RawMessage, error) {
-	if !utf8.Valid(raw) {
-		return nil, nil, fmt.Errorf("invalid utf8 csv body")
+	if !validProtocolText(raw) {
+		return nil, nil, fmt.Errorf("csv body must be valid utf8 without NUL")
 	}
 	record, err := parseSingleCSVRecord(string(raw))
 	if err != nil {

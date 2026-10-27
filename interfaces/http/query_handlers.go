@@ -39,6 +39,9 @@ func validatePageParams(params *PageReqParams) error {
 	if params.Limit > maxPageLimit {
 		return fmt.Errorf("limit must be <= %d", maxPageLimit)
 	}
+	if params.Limit < 0 {
+		return fmt.Errorf("limit must be >= 0")
+	}
 	if params.Start < 0 {
 		return fmt.Errorf("start must be >= 0")
 	}

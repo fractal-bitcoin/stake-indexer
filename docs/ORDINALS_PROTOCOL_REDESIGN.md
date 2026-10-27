@@ -21,12 +21,25 @@ A transaction produces a parsed event only when all of the following are true:
 1. at least one input contains witness data
 2. exactly one supported inscription is found across inspected witnesses
 3. the inscription content type is `text/plain;charset=utf-8`
-4. the inscription body is valid UTF-8
+4. the inscription body is valid UTF-8 and contains no NUL bytes
 5. the inscription body is a single CSV record with no `\n` or `\r`
 6. the CSV record matches a supported FIP-101 operation schema
 7. the tapscript prefix contains a valid actor public key and address type
 
 If more than one supported inscription is found, the transaction does not produce a parsed event.
+
+## Protocol Text Safety
+
+Both inscription CSV bodies and claim-reward OP_RETURN text must be valid UTF-8
+without NUL bytes. The parser validates the entire original body before trimming,
+splitting fields, or truncating indexer names. Event text fields are also checked
+before the parsed transaction is returned to block or mempool business processing.
+
+An unsafe protocol candidate is ignored without generating an event or applying
+its protocol business effects. The Bitcoin transaction remains part of normal
+block and UTXO processing. Safe events that fail business validation are still
+retained with their business-invalid flags. Original protocol bytes are never
+silently stripped or replaced to make them acceptable to PostgreSQL TEXT.
 
 ## Inscription Envelope Rules
 
