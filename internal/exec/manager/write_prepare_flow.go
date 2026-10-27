@@ -51,7 +51,6 @@ func flushPGArtifactsBatch(startHeight, endHeight uint32, stagedByHeight map[uin
 		}
 	}
 
-	undoMinKeepHeight := rollbackpkg.MinIndexerUndoKeepHeight(endHeight)
 	if err := withStakeDBTx(func(tx *sql.Tx) error {
 		if err := pgdb.UpsertSyncBlocksBatch(ctx, tx, syncBlocks); err != nil {
 			return fmt.Errorf("persist sync block batch failed [%d,%d]: %w", startHeight, endHeight, err)
@@ -72,9 +71,6 @@ func flushPGArtifactsBatch(startHeight, endHeight uint32, stagedByHeight map[uin
 			if h == endHeight {
 				break
 			}
-		}
-		if err := pgdb.DeleteIndexerUndoBeforeHeightTx(ctx, tx, undoMinKeepHeight); err != nil {
-			return fmt.Errorf("cleanup stale indexer undo rows before %d failed: %w", undoMinKeepHeight, err)
 		}
 		return nil
 	}); err != nil {
@@ -116,4 +112,8 @@ func MarkIndexerBlocksCommitted(startHeight, endHeight uint32) error {
 	return nil
 }
 
-
+func pruneCommittedUndo(committedHeight uint32) error {
+	return withStakeDBTx(func(tx *sql.Tx) error {
+		return pgdb.DeleteIndexerUndoBeforeHeightTx(ctx, tx, rollbackpkg.MinIndexerUndoKeepHeight(committedHeight))
+	})
+}

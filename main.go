@@ -64,6 +64,10 @@ func bootstrap() error {
 	if err := pgdb.InitAll("conf/pg.yaml"); err != nil {
 		return fmt.Errorf("init pg failed: %w", err)
 	}
+	// Check before startup allocations, cache writes, or background workers can mutate data.
+	if err := pgdb.EnsureNoPreparedSyncBlocks(context.Background()); err != nil {
+		return err
+	}
 	if count, err := idxbootstrap.SyncEarlySupporterRewardAllocations(context.Background(), conf.StakeRewardCfg.EarlySupporterRewardsFile); err != nil {
 		return fmt.Errorf("sync early supporter reward allocations failed: %w", err)
 	} else {
@@ -214,12 +218,13 @@ func syncBlockIndexer() {
 		}
 
 		if err := indexer.SubmitBlocks(stakeManager, startHeight, stageBlockHeight); err != nil {
-			logger.Log.Error("syncBlockIndexer submit blocks failed",
+			// A write may already have taken effect. Exit all goroutines immediately;
+			// neither this process nor a supervisor restart may replay prepared blocks.
+			logger.Log.Fatal("block submit failed; manual recovery required",
 				zap.Error(err),
 				zap.Uint32("start", startHeight),
 				zap.Uint32("end", stageBlockHeight))
-			time.Sleep(retryInterval)
-			continue
+			return
 		}
 		if model.NeedStop {
 			break

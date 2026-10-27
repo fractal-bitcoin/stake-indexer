@@ -17,6 +17,23 @@ type SyncBlock struct {
 	IsRewardBlockVersion bool
 }
 
+// EnsureNoPreparedSyncBlocks refuses replay of a possibly partially applied batch.
+// Run before startup mutations and background workers.
+func EnsureNoPreparedSyncBlocks(ctx context.Context) error {
+	if StakeDB == nil {
+		return fmt.Errorf("cannot check prepared blocks: stake database is not initialized")
+	}
+	var height uint32
+	err := StakeDB.QueryRowContext(ctx, `SELECT height FROM sync_blocks WHERE state <> 'committed' ORDER BY height LIMIT 1`).Scan(&height)
+	if err == sql.ErrNoRows {
+		return nil
+	}
+	if err != nil {
+		return fmt.Errorf("check prepared sync blocks failed: %w", err)
+	}
+	return fmt.Errorf("uncommitted sync block at height %d; partial writes may exist, manual recovery required before restart", height)
+}
+
 func UpsertSyncBlock(ctx context.Context, tx *sql.Tx, block SyncBlock) error {
 	if StakeDB == nil {
 		return nil

@@ -11,7 +11,6 @@ import (
 	"sync"
 	"sync/atomic"
 
-	redis "github.com/go-redis/redis/v8"
 	"go.uber.org/zap"
 )
 
@@ -82,7 +81,7 @@ func updateUtxoInPikaDel(utxoToRemove map[string]struct{}) bool {
 			pipe.Del(ctx, constant.GetUtxoKey(outpointKey))
 			n++
 		}
-		if _, err := pipe.Exec(ctx); err != nil && err != redis.Nil {
+		if _, err := pipe.Exec(ctx); err != nil {
 			logger.Log.Error("pika delete exec failed", zap.Error(err))
 			pipe.Close()
 			return false
@@ -144,7 +143,7 @@ func updateUtxoInPikaAdd(utxoToRestore map[string]*model.TxoData) bool {
 						break
 					}
 				}
-				if _, err := pikaPipe.Exec(ctx); err != nil && err != redis.Nil {
+				if _, err := pikaPipe.Exec(ctx); err != nil {
 					logger.Log.Error("pika utxo exec failed", zap.Error(err))
 					model.NeedStop = true
 					hasExecErr.Store(true)
