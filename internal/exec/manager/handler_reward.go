@@ -2,7 +2,6 @@ package indexer
 
 import (
 	"fmt"
-	"strconv"
 	"strings"
 
 	"stake_indexer/conf"
@@ -319,15 +318,10 @@ func (m *Manager) handleBlockReward(block *protocolparser.BlockSnapshot) error {
 			if err := pgdb.UpsertStakePendingRewardBatch(m.ctx, pendingRewards); err != nil {
 				return fmt.Errorf("upsert stake pending rewards failed: %w", err)
 			}
-			currentPendingTotal := m.resolvePendingRewardTotalAmount()
-			if existingTotalPendingAmount >= currentPendingTotal {
-				currentPendingTotal = 0
-			} else {
-				currentPendingTotal -= existingTotalPendingAmount
-			}
+			m.stageHIncrBy(constant.GetStakeIndexerStatusKey(), stakeStatusPendingRewardTotalAmount,
+				int64(totalPendingAmount)-int64(existingTotalPendingAmount))
 			m.stageHSet(constant.GetStakeIndexerStatusKey(), map[string]interface{}{
-				stakeStatusPendingRewardSyncHeight:  block.Height,
-				stakeStatusPendingRewardTotalAmount: currentPendingTotal + totalPendingAmount,
+				stakeStatusPendingRewardSyncHeight: block.Height,
 			})
 			return nil
 		}
@@ -450,21 +444,6 @@ func (m *Manager) indexerSelfRewardTotalField() string {
 	return "self_reward_total"
 }
 
-func (m *Manager) resolvePendingRewardTotalAmount() uint64 {
-	if m == nil {
-		return 0
-	}
-	raw, err := rdb.RdbBalanceClient.HGet(m.ctx, constant.GetStakeIndexerStatusKey(), stakeStatusPendingRewardTotalAmount).Result()
-	if err != nil {
-		return 0
-	}
-	value, err := strconv.ParseUint(strings.TrimSpace(raw), 10, 64)
-	if err != nil {
-		return 0
-	}
-	return value
-}
-
 func (m *Manager) subtractPendingRewardByHeight(height uint32) error {
 	if m == nil {
 		return nil
@@ -494,15 +473,7 @@ func (m *Manager) subtractPendingRewardByHeight(height uint32) error {
 		m.stageIncrBy(constant.GetPendingStakeRewardsTotalKey(item.UserAddress), -int64(item.PendingAmount))
 	}
 
-	currentPendingTotal := m.resolvePendingRewardTotalAmount()
-	if totalPendingAmount >= currentPendingTotal {
-		currentPendingTotal = 0
-	} else {
-		currentPendingTotal -= totalPendingAmount
-	}
-	m.stageHSet(constant.GetStakeIndexerStatusKey(), map[string]interface{}{
-		stakeStatusPendingRewardTotalAmount: currentPendingTotal,
-	})
+	m.stageHIncrBy(constant.GetStakeIndexerStatusKey(), stakeStatusPendingRewardTotalAmount, -int64(totalPendingAmount))
 
 	if err := pgdb.DeleteStakePendingRewardsByHeight(m.ctx, height); err != nil {
 		return err
