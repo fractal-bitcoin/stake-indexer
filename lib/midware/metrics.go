@@ -123,7 +123,8 @@ func (sm *serviceMetrics) Dump(keyFilter, typeFilter, stageFilter string) (metri
 
 		sm.flushData(itemIdx)
 		data := &(sm.metricsItemCache[itemIdx])
-		data.m.RLock()
+		// Dump also clears expired counters, so it requires exclusive access.
+		data.m.Lock()
 
 		for _, durIdx := range enabledMetricsDurationDump {
 			stage := metricsStageName[durIdx]
@@ -155,7 +156,7 @@ func (sm *serviceMetrics) Dump(keyFilter, typeFilter, stageFilter string) (metri
 			metricFormat(&metricsBuilder, "latency_avg_"+keyName, sName, sType, stage, data.v[durIdx].latency/data.v[durIdx].value)
 		}
 
-		data.m.RUnlock()
+		data.m.Unlock()
 	}
 
 	metrics = metricsBuilder.String()
