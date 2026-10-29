@@ -88,17 +88,9 @@ func InitIndexerStatusCache(ctx context.Context) error {
 		return fmt.Errorf("load pending reward total amount failed: %w", pendingTotalErr)
 	}
 
-	latestAllocatedRewardHeight := uint32(0)
-	latestAllocatedRewardAmount := uint64(0)
-	if h, exists, err := pgdb.GetLatestStakeAllocatedRewardHeight(ctx); err != nil {
-		return fmt.Errorf("load latest allocated reward height failed: %w", err)
-	} else if exists {
-		latestAllocatedRewardHeight = h
-		if syncBlock, blockErr := pgdb.GetSyncBlock(ctx, h); blockErr != nil {
-			return fmt.Errorf("load latest allocated reward block failed: %w", blockErr)
-		} else if syncBlock != nil {
-			latestAllocatedRewardAmount = syncBlock.CoinbaseReward
-		}
+	latestAllocatedRewardHeight, latestAllocatedRewardAmount, err := pgdb.GetLatestStakeAllocatedRewardStatus(ctx, conf.StakeRewardCfg.Stage2StartHeight)
+	if err != nil {
+		return fmt.Errorf("load latest allocated reward status failed: %w", err)
 	}
 
 	statusKey := constant.GetStakeIndexerStatusKey()

@@ -5,6 +5,8 @@ import (
 	"database/sql"
 	"fmt"
 	"math"
+
+	"stake_indexer/utils"
 )
 
 type StakeAllocatedReward struct {
@@ -176,21 +178,25 @@ func CountStakeAllocatedRewardsByUserAddress(ctx context.Context, userAddress st
 	return count, nil
 }
 
-func GetLatestStakeAllocatedRewardHeight(ctx context.Context) (uint32, bool, error) {
+// GetLatestStakeAllocatedRewardStatus restores the live allocation amount using
+// the release percentage persisted with the latest reward.
+func GetLatestStakeAllocatedRewardStatus(ctx context.Context, truncationHeight uint32) (uint32, uint64, error) {
 	if StakeDB == nil {
-		return 0, false, nil
+		return 0, 0, nil
 	}
 
-	const sqlText = `SELECT height FROM stake_allocated_rewards ORDER BY height DESC, id DESC LIMIT 1`
+	const sqlText = `SELECT height, block_reward_amount, release_percent FROM stake_allocated_rewards ORDER BY height DESC, id DESC LIMIT 1`
 	var height uint32
-	err := StakeDB.QueryRowContext(ctx, sqlText).Scan(&height)
+	var blockReward uint64
+	var releasePercent float64
+	err := StakeDB.QueryRowContext(ctx, sqlText).Scan(&height, &blockReward, &releasePercent)
 	if err == sql.ErrNoRows {
-		return 0, false, nil
+		return 0, 0, nil
 	}
 	if err != nil {
-		return 0, false, fmt.Errorf("query latest stake allocated reward height failed: %w", err)
+		return 0, 0, fmt.Errorf("query latest stake allocated reward status failed: %w", err)
 	}
-	return height, true, nil
+	return height, utils.QuantizeReward(float64(blockReward)*releasePercent/100.0, height >= truncationHeight), nil
 }
 
 func UpsertStakeAllocatedReward(ctx context.Context, item StakeAllocatedReward) error {

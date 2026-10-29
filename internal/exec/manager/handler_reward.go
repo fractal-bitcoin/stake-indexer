@@ -2,7 +2,6 @@ package indexer
 
 import (
 	"fmt"
-	"math"
 	"strconv"
 	"strings"
 
@@ -14,6 +13,7 @@ import (
 	rdb "stake_indexer/internal/component/redis"
 	"stake_indexer/internal/component/stateapi"
 	protocolparser "stake_indexer/internal/parser/protocol"
+	"stake_indexer/utils"
 
 	redis "github.com/go-redis/redis/v8"
 	"go.uber.org/zap"
@@ -25,7 +25,6 @@ const (
 	stakeStatusPendingRewardTotalAmount  = "pending_reward_total_amount"
 )
 const (
-	rewardTruncationEpsilon              = 1e-9
 	delaySubmitStage1StakePercent uint64 = 95
 )
 
@@ -175,7 +174,7 @@ func (m *Manager) handleBlockReward(block *protocolparser.BlockSnapshot) error {
 		stakeStatusRewardReleasePercentField: releasePercent,
 	})
 
-	unlockedRewardAmount := quantizeReward(float64(rewardAmount)*releasePercent/100.0, useTruncation)
+	unlockedRewardAmount := utils.QuantizeReward(float64(rewardAmount)*releasePercent/100.0, useTruncation)
 	if unlockedRewardAmount == 0 {
 		return nil
 	}
@@ -192,14 +191,14 @@ func (m *Manager) handleBlockReward(block *protocolparser.BlockSnapshot) error {
 
 	for indexerID, weights := range indexerStakeTotal {
 		firstLayerRewardPercent := float64(weights.effective) / float64(totalEffectiveStake)
-		firstLayerReward := quantizeReward(float64(unlockedRewardAmount)*firstLayerRewardPercent, useTruncation)
+		firstLayerReward := utils.QuantizeReward(float64(unlockedRewardAmount)*firstLayerRewardPercent, useTruncation)
 
 		indexerRatio, err := m.getIndexerSnapshotRatio(block.Height, indexerID)
 		if err != nil {
 			return err
 		}
 
-		indexerReward := quantizeReward(float64(firstLayerReward)*indexerRatio, useTruncation)
+		indexerReward := utils.QuantizeReward(float64(firstLayerReward)*indexerRatio, useTruncation)
 		if indexerReward > firstLayerReward {
 			indexerReward = firstLayerReward
 		}
@@ -250,7 +249,7 @@ func (m *Manager) handleBlockReward(block *protocolparser.BlockSnapshot) error {
 				continue
 			}
 			addressRewardPercent := float64(stakeAmount) / float64(weights.raw)
-			reward := quantizeReward(float64(addressRewardPool)*addressRewardPercent, useTruncation)
+			reward := utils.QuantizeReward(float64(addressRewardPool)*addressRewardPercent, useTruncation)
 			if reward == 0 {
 				continue
 			}
@@ -713,16 +712,6 @@ func resolveStage3DelaySubmitStakePercent(delayedBlocks uint32) uint64 {
 		}
 	}
 	return 0
-}
-
-func quantizeReward(value float64, useTruncation bool) uint64 {
-	if value <= 0 {
-		return 0
-	}
-	if useTruncation {
-		return uint64(math.Floor(value + rewardTruncationEpsilon))
-	}
-	return uint64(math.Round(value))
 }
 
 func (m *Manager) resolveProofHashInputs(height uint32) (string, string, error) {

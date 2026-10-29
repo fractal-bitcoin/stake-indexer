@@ -8,6 +8,7 @@ import (
 	"strconv"
 	"strings"
 
+	"stake_indexer/conf"
 	"stake_indexer/constant"
 	"stake_indexer/internal/component/node"
 	pgdb "stake_indexer/internal/component/pg"
@@ -1281,25 +1282,11 @@ func GetIndexerStatus(c *gin.Context) (rData ResponseData, err error) {
 		stakeRewardSyncHeight = h
 	}
 
-	latestAllocatedRewardHeight := uint32(0)
-	latestAllocatedRewardAmount := uint64(0)
-	height, exists, latestErr := pgdb.GetLatestStakeAllocatedRewardHeight(ctx)
+	latestAllocatedRewardHeight, latestAllocatedRewardAmount, latestErr := pgdb.GetLatestStakeAllocatedRewardStatus(ctx, conf.StakeRewardCfg.Stage2StartHeight)
 	if latestErr != nil {
 		rData.Code = errorCodeInternal
 		rData.Msg = latestErr.Error()
 		return rData, latestErr
-	}
-	if exists {
-		latestAllocatedRewardHeight = height
-		syncBlock, blockErr := pgdb.GetSyncBlock(ctx, height)
-		if blockErr != nil {
-			rData.Code = errorCodeInternal
-			rData.Msg = blockErr.Error()
-			return rData, blockErr
-		}
-		if syncBlock != nil {
-			latestAllocatedRewardAmount = syncBlock.CoinbaseReward
-		}
 	}
 
 	rData.Data = IndexerStatusResp{
