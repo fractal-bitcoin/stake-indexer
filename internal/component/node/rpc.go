@@ -5,8 +5,10 @@ import (
 	"encoding/hex"
 	"encoding/json"
 	"fmt"
+	"net/http"
 	"stake_indexer/internal/component/log"
 	"strings"
+	"time"
 
 	"github.com/spf13/viper"
 	"github.com/ybbus/jsonrpc"
@@ -25,6 +27,7 @@ func Init(configFile string) error {
 	rpcAddress := vp.GetString("rpc")
 	rpcAuth := vp.GetString("rpc_auth")
 	rpcClient = jsonrpc.NewClientWithOpts(rpcAddress, &jsonrpc.RPCClientOpts{
+		HTTPClient: &http.Client{Timeout: 30 * time.Second},
 		CustomHeaders: map[string]string{
 			"Authorization": "Basic " + base64.StdEncoding.EncodeToString([]byte(rpcAuth)),
 		},

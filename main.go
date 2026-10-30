@@ -198,21 +198,12 @@ func syncBlockIndexer() {
 			}
 		}
 		idxrollback.ResetIndexerArtifactStage()
-		_, stageBlockHeight, txCount := stakeManager.ParseLongestChain(nextHeight, currentEndBlockHeight)
-		if model.NeedStop && txCount == 0 {
-			idxrollback.ResetIndexerArtifactStage()
-			break
-		}
-		if txCount == 0 {
-			idxrollback.ResetIndexerArtifactStage()
-			time.Sleep(retryInterval)
-			continue
-		}
-		if stageBlockHeight < startHeight {
-			idxrollback.ResetIndexerArtifactStage()
-			logger.Log.Error("syncBlockIndexer stage height invalid",
-				zap.Uint32("start", startHeight),
-				zap.Uint32("stage", stageBlockHeight))
+		_, stageBlockHeight, txCount, err := stakeManager.ParseLongestChain(nextHeight, currentEndBlockHeight)
+		if err != nil {
+			logger.Log.Warn("syncBlockIndexer discarded incomplete batch", zap.Error(err))
+			if model.NeedStop {
+				break
+			}
 			time.Sleep(retryInterval)
 			continue
 		}

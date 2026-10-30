@@ -1,8 +1,11 @@
 package indexer
 
 import (
+	"context"
+	"fmt"
 	"stake_indexer/internal/component/log"
 	"stake_indexer/internal/component/node"
+	rollbackpkg "stake_indexer/internal/entry/rollback"
 	progressTask "stake_indexer/internal/exec/manager/metrics"
 	"stake_indexer/internal/parser/node"
 	"stake_indexer/model"
@@ -11,19 +14,66 @@ import (
 	"go.uber.org/zap"
 )
 
-func (m *Manager) ParseLongestChain(startBlockHeight, endBlockHeight uint32) (lastBlockId []byte, lastHeight uint32, txCount int) {
+func (m *Manager) ParseLongestChain(startBlockHeight, endBlockHeight uint32) (lastBlockId []byte, lastHeight uint32, txCount int, err error) {
+	if endBlockHeight == 0 || endBlockHeight > m.MainChainHeight+1 {
+		endBlockHeight = m.MainChainHeight + 1
+	}
+	if endBlockHeight <= startBlockHeight {
+		return nil, 0, 0, fmt.Errorf("invalid parse range [%d,%d)", startBlockHeight, endBlockHeight)
+	}
 	blocksReady := make(chan *model.Block, 64)
 	blocksDone := make(chan struct{}, 64)
 	blocksStage := make(chan *model.Block, 64)
+	parseCtx, cancel := context.WithCancel(m.ctx)
+	defer cancel()
+	producerDone := make(chan struct{})
 
-	go m.InitLongestChainBlockByHeader(blocksDone, blocksReady, startBlockHeight, endBlockHeight)
-	go m.ParseLongestChainBlockStart(blocksDone, blocksReady, blocksStage, startBlockHeight, endBlockHeight)
+	go func() {
+		defer close(producerDone)
+		m.InitLongestChainBlockByHeader(parseCtx, blocksDone, blocksReady, startBlockHeight, endBlockHeight)
+	}()
+	go func() {
+		defer cancel()
+		m.ParseLongestChainBlockStart(blocksDone, blocksReady, blocksStage, startBlockHeight, endBlockHeight)
+	}()
 
-	return m.ParseLongestChainBlockEnd(blocksStage)
+	lastBlockId, lastHeight, txCount = m.ParseLongestChainBlockEnd(blocksStage)
+	// No worker may still publish results when a failed batch is discarded.
+	<-producerDone
+	if err = m.finishParsedBatch(startBlockHeight, endBlockHeight, lastHeight, txCount); err != nil {
+		return nil, 0, 0, err
+	}
+	return lastBlockId, lastHeight, txCount, nil
 }
 
-func (m *Manager) InitLongestChainBlockByHeader(blocksDone chan struct{}, blocksReady chan *model.Block, startBlockHeight, endBlockHeight uint32) {
+func (m *Manager) finishParsedBatch(startHeight, endHeight, lastHeight uint32, txCount int) error {
+	var err error
+	if model.NeedStop {
+		err = fmt.Errorf("block batch interrupted [%d,%d)", startHeight, endHeight)
+	} else if txCount == 0 || lastHeight != endHeight-1 {
+		err = fmt.Errorf("incomplete block batch [%d,%d): last=%d txs=%d", startHeight, endHeight, lastHeight, txCount)
+	} else {
+		_, err = rollbackpkg.BuildStagedBlockMapForRange(startHeight, endHeight-1)
+	}
+	if err == nil {
+		return nil
+	}
+	model.CleanUtxoMap()
+	rollbackpkg.ResetIndexerArtifactStage()
+	// Parsing also changes binding caches and staged business writes. Rebuild
+	// them from committed data on the next attempt, not from this partial batch.
+	fresh := newManagerWithMode(m.cfg, m.pendingRewardMode)
+	fresh.ctx = m.ctx
+	fresh.BlocksOfChainByHeight = m.BlocksOfChainByHeight
+	fresh.MainChainHeight = m.MainChainHeight
+	*m = *fresh
+	return err
+}
+
+func (m *Manager) InitLongestChainBlockByHeader(parseCtx context.Context, blocksDone chan struct{}, blocksReady chan *model.Block, startBlockHeight, endBlockHeight uint32) {
 	var wg sync.WaitGroup
+	defer close(blocksReady)
+	defer wg.Wait()
 
 	blocksTotal := m.MainChainHeight + 1
 	if endBlockHeight == 0 {
@@ -32,6 +82,9 @@ func (m *Manager) InitLongestChainBlockByHeader(blocksDone chan struct{}, blocks
 
 	var txCount int
 	for nextBlockHeight := startBlockHeight; nextBlockHeight < endBlockHeight; nextBlockHeight++ {
+		if parseCtx.Err() != nil {
+			break
+		}
 		if model.NeedStop {
 			break
 		}
@@ -49,7 +102,7 @@ func (m *Manager) InitLongestChainBlockByHeader(blocksDone chan struct{}, blocks
 			break
 		}
 		if len(rawblock) < 80+9 {
-			continue
+			break
 		}
 
 		block := &model.Block{Height: blockInfo.Height}
@@ -62,7 +115,11 @@ func (m *Manager) InitLongestChainBlockByHeader(blocksDone chan struct{}, blocks
 			break
 		}
 
-		blocksDone <- struct{}{}
+		select {
+		case blocksDone <- struct{}{}:
+		case <-parseCtx.Done():
+			return
+		}
 		wg.Add(1)
 		go func(block *model.Block) {
 			defer wg.Done()
@@ -85,12 +142,12 @@ func (m *Manager) InitLongestChainBlockByHeader(blocksDone chan struct{}, blocks
 			ParseBlockParallel(block)
 
 			block.Raw = nil
-			blocksReady <- block
+			select {
+			case blocksReady <- block:
+			case <-parseCtx.Done():
+			}
 		}(block)
 	}
-	wg.Wait()
-
-	close(blocksReady)
 	logger.Log.Info("produce ok")
 }
 
