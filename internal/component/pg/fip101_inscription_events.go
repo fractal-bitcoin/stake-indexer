@@ -231,6 +231,37 @@ ORDER BY tx_idx ASC, txid ASC
 	return result, nil
 }
 
+// GetIndexerRatioAtHeight resolves commission from confirmed history only.
+// The registration ratio applies until the first valid adjustment takes effect.
+func GetIndexerRatioAtHeight(ctx context.Context, indexerID string, height, activationBlocks uint32) (float64, error) {
+	if StakeDB == nil {
+		return 0, fmt.Errorf("stake database is not initialized")
+	}
+	const sqlText = `
+SELECT COALESCE((
+    SELECT e.index_ratio
+    FROM fip101_inscription_events e
+    WHERE e.indexer_id = r.indexer_id
+      AND e.op = 'commission_rate'
+      AND e.biz_invalid_flags = 0
+      AND e.height >= r.height
+      AND e.height <= $3
+      AND e.height <> $4
+    ORDER BY e.height DESC, e.tx_idx DESC, e.txid DESC
+    LIMIT 1
+), r.index_ratio)
+FROM stake_indexer_registers r
+WHERE r.indexer_id = $1 AND r.height <= $2
+`
+	var ratio float64
+	// Signed subtraction also handles reward heights before the activation delay.
+	cutoff := int64(height) - int64(activationBlocks)
+	if err := StakeDB.QueryRowContext(ctx, sqlText, indexerID, int64(height), cutoff, int64(constant.MEMPOOL_HEIGHT)).Scan(&ratio); err != nil {
+		return 0, fmt.Errorf("query historical commission indexer=%s height=%d: %w", indexerID, height, err)
+	}
+	return ratio, nil
+}
+
 func GetFIP101ActorAddressByTxIDAndOp(ctx context.Context, txID, op string) (string, error) {
 	if StakeDB == nil {
 		return "", nil

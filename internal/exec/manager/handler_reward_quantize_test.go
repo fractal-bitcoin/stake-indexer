@@ -1,11 +1,161 @@
 package indexer
 
 import (
+	"context"
+	"database/sql"
+	"database/sql/driver"
+	"errors"
+	"fmt"
+	"io"
 	"stake_indexer/conf"
+	"stake_indexer/constant"
 	pgdb "stake_indexer/internal/component/pg"
+	rdb "stake_indexer/internal/component/redis"
 	"stake_indexer/utils"
+	"strings"
 	"testing"
+
+	redis "github.com/go-redis/redis/v8"
 )
+
+type ratioHistoryConnector struct {
+	driver.Connector
+	query func(string, []driver.NamedValue) (driver.Rows, error)
+}
+
+func (c ratioHistoryConnector) Driver() driver.Driver { return nil }
+func (c ratioHistoryConnector) Connect(context.Context) (driver.Conn, error) {
+	return ratioHistoryConn{connector: c}, nil
+}
+
+type ratioHistoryConn struct {
+	driver.Conn
+	connector ratioHistoryConnector
+}
+
+func (c ratioHistoryConn) Close() error { return nil }
+func (c ratioHistoryConn) QueryContext(_ context.Context, query string, args []driver.NamedValue) (driver.Rows, error) {
+	return c.connector.query(query, args)
+}
+
+type ratioHistoryRows struct{ values []driver.Value }
+
+func (*ratioHistoryRows) Columns() []string { return []string{"index_ratio"} }
+func (*ratioHistoryRows) Close() error      { return nil }
+func (r *ratioHistoryRows) Next(dest []driver.Value) error {
+	if len(r.values) == 0 {
+		return io.EOF
+	}
+	dest[0] = r.values[0]
+	r.values = nil
+	return nil
+}
+
+type ratioSnapshotClient struct {
+	redis.UniversalClient
+	snapshotKey, delayedKey string
+	snapshot                string
+	delayed                 string
+}
+
+func (c ratioSnapshotClient) HGet(_ context.Context, key, field string) *redis.StringCmd {
+	var value string
+	switch key {
+	case c.snapshotKey:
+		value = c.snapshot
+	case c.delayedKey:
+		value = c.delayed
+	default:
+		return redis.NewStringResult("", fmt.Errorf("unexpected live-state read: %s/%s", key, field))
+	}
+	if value == "" {
+		return redis.NewStringResult("", redis.Nil)
+	}
+	return redis.NewStringResult(value, nil)
+}
+
+func TestSnapshotRatioFallsBackToHistoricalCommission(t *testing.T) {
+	oldDB, oldRedis, oldCfg := pgdb.StakeDB, rdb.RdbBalanceClient, conf.StakeRewardCfg
+	t.Cleanup(func() {
+		pgdb.StakeDB, rdb.RdbBalanceClient, conf.StakeRewardCfg = oldDB, oldRedis, oldCfg
+	})
+	conf.StakeRewardCfg = conf.DefaultConfig()
+	conf.StakeRewardCfg.CommissionActivationBlocks = 100
+	queryErr := errors.New("history unavailable")
+	for _, pending := range []bool{false, true} {
+		for _, tc := range []struct {
+			name      string
+			height    uint32
+			cutoff    int64
+			snapshot  string
+			delayed   string
+			history   []driver.Value
+			queryErr  error
+			want      float64
+			wantQuery bool
+			wantErr   bool
+		}{
+			{name: "before activation delay", height: 50, cutoff: -50, history: []driver.Value{0.05}, want: 0.05, wantQuery: true},
+			{name: "before first activation", height: 1099, cutoff: 999, history: []driver.Value{0.05}, want: 0.05, wantQuery: true},
+			{name: "first activation boundary", height: 1100, cutoff: 1000, history: []driver.Value{0.08}, want: 0.08, wantQuery: true},
+			{name: "before second activation", height: 1199, cutoff: 1099, history: []driver.Value{0.08}, want: 0.08, wantQuery: true},
+			{name: "second activation boundary", height: 1200, cutoff: 1100, history: []driver.Value{0.10}, want: 0.10, wantQuery: true},
+			{name: "existing snapshot", height: 1099, snapshot: "0.05", want: 0.05},
+			{name: "zero is a valid snapshot", height: 1099, snapshot: "0", want: 0},
+			{name: "apply delayed snapshot first", height: 1100, delayed: "0.08|1000|1100", want: 0.08},
+			{name: "invalid snapshot", height: 1099, cutoff: 999, snapshot: "invalid", history: []driver.Value{0.05}, want: 0.05, wantQuery: true},
+			{name: "missing registration", height: 1099, cutoff: 999, wantQuery: true, wantErr: true},
+			{name: "query failure", height: 1099, cutoff: 999, queryErr: queryErr, wantQuery: true, wantErr: true},
+		} {
+			t.Run(fmt.Sprintf("pending=%v/%s", pending, tc.name), func(t *testing.T) {
+				queried := false
+				pgdb.StakeDB = sql.OpenDB(ratioHistoryConnector{query: func(query string, args []driver.NamedValue) (driver.Rows, error) {
+					queried = true
+					for _, fragment := range []string{
+						"COALESCE", "r.index_ratio", "e.indexer_id = r.indexer_id", "e.op = 'commission_rate'",
+						"e.biz_invalid_flags = 0", "e.height <= $3", "e.height <> $4", "r.height <= $2",
+						"ORDER BY e.height DESC, e.tx_idx DESC, e.txid DESC",
+					} {
+						if !strings.Contains(query, fragment) {
+							t.Errorf("history query missing %q", fragment)
+						}
+					}
+					wantArgs := []interface{}{"12:3", int64(tc.height), tc.cutoff, int64(constant.MEMPOOL_HEIGHT)}
+					if len(args) != len(wantArgs) {
+						t.Fatalf("history args = %v", args)
+					}
+					for i, want := range wantArgs {
+						if args[i].Value != want {
+							t.Errorf("argument %d = %v, want %v", i, args[i].Value, want)
+						}
+					}
+					return &ratioHistoryRows{values: tc.history}, tc.queryErr
+				}})
+				defer pgdb.StakeDB.Close()
+				m := newManagerWithMode(conf.StakeRewardCfg, pending)
+				snapshotKey := constant.REDIS_STAKE_INDEXER_RATIO_SNAPSHOT_KEY
+				delayedKey := constant.REDIS_STAKE_INDEXER_RATIO_SNAPSHOT_DELAYED_COMMISSION_KEY
+				if pending {
+					snapshotKey = constant.REDIS_STAKE_PENDING_INDEXER_RATIO_SNAPSHOT_KEY
+					delayedKey = constant.REDIS_STAKE_PENDING_INDEXER_RATIO_SNAPSHOT_DELAYED_COMMISSION_KEY
+				}
+				rdb.RdbBalanceClient = ratioSnapshotClient{snapshotKey: snapshotKey, delayedKey: delayedKey, snapshot: tc.snapshot, delayed: tc.delayed}
+				// A newer live commission must never price this historical height.
+				m.stageHSet(m.getIndexerInfoKey("12:3"), map[string]interface{}{"index_ratio": "0.15"})
+				got, err := m.getIndexerSnapshotRatio(tc.height, "12:3")
+				if (err != nil) != tc.wantErr || (!tc.wantErr && got != tc.want) {
+					t.Fatalf("ratio = %v, error = %v; want %v, error=%v", got, err, tc.want, tc.wantErr)
+				}
+				if tc.queryErr != nil && !errors.Is(err, tc.queryErr) {
+					t.Fatalf("query failure not propagated: %v", err)
+				}
+				if queried != tc.wantQuery {
+					t.Fatalf("queried history = %v, want %v", queried, tc.wantQuery)
+				}
+			})
+		}
+	}
+}
 
 func TestQuantizeReward(t *testing.T) {
 	if got := utils.QuantizeReward(1.5, false); got != 2 {

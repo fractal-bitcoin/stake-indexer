@@ -505,47 +505,8 @@ func (m *Manager) getStakeAddressByIndexerAndUser(indexerID, userAddress string)
 	return ""
 }
 
-func (m *Manager) getIndexerLatestRatio(height uint32, indexerID string) (float64, error) {
-	infoKey := m.getIndexerInfoKey(indexerID)
-	delayedKey := m.getIndexerInfoDelayedCommissionKey()
-	if height > 0 {
-		if err := m.stageCommissionRatioForHeight(
-			height,
-			indexerID,
-			delayedKey,
-			infoKey,
-			"index_ratio",
-		); err != nil {
-			return 0, err
-		}
-	}
-	if ratio, ok := m.getCachedIndexerRatio(indexerID); ok {
-		return ratio, nil
-	}
-
-	values, err := rdb.RdbBalanceClient.HMGet(m.ctx, infoKey, "index_ratio").Result()
-	if err != nil {
-		return 0, fmt.Errorf("load indexer ratio failed: %w", err)
-	}
-	for _, value := range values {
-		strValue, ok := value.(string)
-		if !ok {
-			continue
-		}
-		ratio, ok := protocolparser.ParseRatio(strValue)
-		if ok {
-			return ratio, nil
-		}
-	}
-
-	reg, err := pgdb.GetStakeIndexerRegisterByID(m.ctx, indexerID)
-	if err != nil {
-		return 0, fmt.Errorf("load indexer ratio from pg failed: %w", err)
-	}
-	if reg != nil {
-		return reg.IndexRatio, nil
-	}
-	return 0, nil
+func (m *Manager) getIndexerRatioAtHeight(height uint32, indexerID string) (float64, error) {
+	return pgdb.GetIndexerRatioAtHeight(m.ctx, indexerID, height, conf.StakeRewardCfg.CommissionActivationBlocks)
 }
 
 func (m *Manager) getIndexerSnapshotRatio(height uint32, indexerID string) (float64, error) {
@@ -571,7 +532,7 @@ func (m *Manager) getIndexerSnapshotRatio(height uint32, indexerID string) (floa
 		return ratio, nil
 	}
 
-	return m.getIndexerLatestRatio(height, indexerID)
+	return m.getIndexerRatioAtHeight(height, indexerID)
 }
 
 func (m *Manager) getIndexerRewardAddress(indexerID string) (string, error) {
