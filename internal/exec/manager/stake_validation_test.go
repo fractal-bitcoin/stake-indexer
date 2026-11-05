@@ -12,7 +12,10 @@ func TestResolveBusinessInvalidFlags_StakeRequiresRegisteredIndexer(t *testing.T
 	m := NewManager(conf.DefaultConfig())
 	tx, payload := buildValidStakeTxAndPayload(t, "12:3")
 
-	flags := m.resolveBusinessInvalidFlags(100, tx, payload)
+	flags, err := m.resolveBusinessInvalidFlags(100, tx, payload)
+	if err != nil {
+		t.Fatal(err)
+	}
 	if flags != BizInvalidStakeRule {
 		t.Fatalf("stake with unregistered indexer should be invalid, got flags=%d", flags)
 	}
@@ -23,7 +26,10 @@ func TestResolveBusinessInvalidFlags_StakeAcceptsRegisteredIndexer(t *testing.T)
 	appendRegisteredIndexer(m, "12:3")
 	tx, payload := buildValidStakeTxAndPayload(t, "12:3")
 
-	flags := m.resolveBusinessInvalidFlags(100, tx, payload)
+	flags, err := m.resolveBusinessInvalidFlags(100, tx, payload)
+	if err != nil {
+		t.Fatal(err)
+	}
 	if flags != BizInvalidNone {
 		t.Fatalf("stake with registered indexer should be valid, got flags=%d", flags)
 	}

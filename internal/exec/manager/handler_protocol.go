@@ -68,7 +68,7 @@ func (m *Manager) buildStakeProofAtHeight(validationHeight uint32, txHeight uint
 	var err error
 	indexerID, err = m.normalizeIndexerIDAtHeight(indexerID, validationHeight)
 	if err != nil {
-		return nil, err
+		return nil, nil
 	}
 	if indexerID == "" {
 		return nil, nil
@@ -198,7 +198,7 @@ func (m *Manager) validateUpdateRatioTx(height uint32, tx *protocolparser.TxSnap
 	var err error
 	indexerID, err = m.normalizeIndexerIDAtHeight(indexerID, height)
 	if err != nil || indexerID == "" {
-		return "", 0, false, err
+		return "", 0, false, nil
 	}
 
 	ratio, ok := protocolparser.ParseRatio(payload.Get(protocolparser.OpFieldIndexRatio))

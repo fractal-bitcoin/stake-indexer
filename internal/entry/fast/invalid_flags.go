@@ -19,48 +19,57 @@ const (
 )
 
 type BusinessInvalidDeps interface {
-	ResolveRegisterInvalidFlags(currentHeight uint32, tx *protocolparser.TxSnapshot, payload *protocolparser.OpReturnPayload) uint64
-	ResolveUpdateRatioInvalidFlags(currentHeight uint32, payload *protocolparser.OpReturnPayload) uint64
+	ResolveRegisterInvalidFlags(currentHeight uint32, tx *protocolparser.TxSnapshot, payload *protocolparser.OpReturnPayload) (uint64, error)
+	ResolveUpdateRatioInvalidFlags(currentHeight uint32, payload *protocolparser.OpReturnPayload) (uint64, error)
 	BuildStakeProof(currentHeight uint32, tx *protocolparser.TxSnapshot, payload *protocolparser.OpReturnPayload) (bool, error)
 	ValidateStakeTx(currentHeight uint32, tx *protocolparser.TxSnapshot, payload *protocolparser.OpReturnPayload) (bool, error)
 	BuildStakeClaimedReward(currentHeight uint32, tx *protocolparser.TxSnapshot, payload *protocolparser.OpReturnPayload) (bool, error)
 }
 
-func ResolveBusinessInvalidFlags(deps BusinessInvalidDeps, currentHeight uint32, tx *protocolparser.TxSnapshot, payload *protocolparser.OpReturnPayload) uint64 {
+func ResolveBusinessInvalidFlags(deps BusinessInvalidDeps, currentHeight uint32, tx *protocolparser.TxSnapshot, payload *protocolparser.OpReturnPayload) (uint64, error) {
 	if deps == nil || tx == nil || payload == nil {
-		return BizInvalidUnknown
+		return BizInvalidUnknown, nil
 	}
 
 	switch payload.Tag {
 	case protocolparser.TagRegister:
 		if strings.TrimSpace(payload.Get(protocolparser.OpFieldRewardAddr)) == "" {
-			return BizInvalidRegisterRule
+			return BizInvalidRegisterRule, nil
 		}
 		if _, ok := protocolparser.ParseRatio(payload.Get(protocolparser.OpFieldIndexRatio)); !ok {
-			return BizInvalidRegisterRule
+			return BizInvalidRegisterRule, nil
 		}
 		return deps.ResolveRegisterInvalidFlags(currentHeight, tx, payload)
 	case protocolparser.TagAllocatRatio:
 		return deps.ResolveUpdateRatioInvalidFlags(currentHeight, payload)
 	case protocolparser.TagProveStake:
 		ok, err := deps.BuildStakeProof(currentHeight, tx, payload)
-		if err != nil || !ok {
-			return BizInvalidProofRule
+		if err != nil {
+			return BizInvalidNone, err
 		}
-		return BizInvalidNone
+		if !ok {
+			return BizInvalidProofRule, nil
+		}
+		return BizInvalidNone, nil
 	case protocolparser.TagStake:
 		ok, err := deps.ValidateStakeTx(currentHeight, tx, payload)
-		if err != nil || !ok {
-			return BizInvalidStakeRule
+		if err != nil {
+			return BizInvalidNone, err
 		}
-		return BizInvalidNone
+		if !ok {
+			return BizInvalidStakeRule, nil
+		}
+		return BizInvalidNone, nil
 	case protocolparser.TagPledgedReward:
 		ok, err := deps.BuildStakeClaimedReward(currentHeight, tx, payload)
-		if err != nil || !ok {
-			return BizInvalidClaimRule
+		if err != nil {
+			return BizInvalidNone, err
 		}
-		return BizInvalidNone
+		if !ok {
+			return BizInvalidClaimRule, nil
+		}
+		return BizInvalidNone, nil
 	default:
-		return BizInvalidUnknown
+		return BizInvalidUnknown, nil
 	}
 }

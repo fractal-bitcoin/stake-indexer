@@ -31,7 +31,7 @@ type SyncDeps interface {
 	AccumulateMempoolStakeBalanceDelta(rawHex string, deltas map[string]int64) error
 	AccumulateMempoolStakeBalanceDeltaByAddresses(rawHex string, deltas map[string]int64, stakeAddresses map[string]struct{}) error
 	ParseMempoolProtocolTx(rawHex string, txIdx uint32) (*protocolparser.ParsedProtocolTx, error)
-	ResolveBusinessInvalidFlags(currentHeight uint32, tx *protocolparser.TxSnapshot, payload *protocolparser.OpReturnPayload) uint64
+	ResolveBusinessInvalidFlags(currentHeight uint32, tx *protocolparser.TxSnapshot, payload *protocolparser.OpReturnPayload) (uint64, error)
 	BuildStakeProof(txHeight uint32, tx *protocolparser.TxSnapshot, payload *protocolparser.OpReturnPayload) (*pgdb.StakeProof, error)
 	ValidateStakeBinding(tx *protocolparser.TxSnapshot, payload *protocolparser.OpReturnPayload) (*StakeBinding, bool, error)
 	BuildStakeClaimedReward(txHeight uint32, tx *protocolparser.TxSnapshot, payload *protocolparser.OpReturnPayload) (*pgdb.StakeClaimedReward, error)
@@ -119,7 +119,10 @@ func RunProtocolSync(deps SyncDeps, tipHeight uint32) (ProtocolSyncStats, error)
 		if parsed == nil || parsed.Payload == nil {
 			continue
 		}
-		bizInvalidFlags := deps.ResolveBusinessInvalidFlags(tipHeight, &parsed.Snapshot, parsed.Payload)
+		bizInvalidFlags, err := deps.ResolveBusinessInvalidFlags(tipHeight, &parsed.Snapshot, parsed.Payload)
+		if err != nil {
+			return stats, err
+		}
 		inscriptionContent := ""
 		if parsed.Event != nil {
 			inscriptionContent = parsed.Event.InscriptionContent
@@ -140,7 +143,10 @@ func RunProtocolSync(deps SyncDeps, tipHeight uint32) (ProtocolSyncStats, error)
 				continue
 			}
 			proof, err := deps.BuildStakeProof(constant.MEMPOOL_HEIGHT, &parsed.Snapshot, parsed.Payload)
-			if err != nil || proof == nil {
+			if err != nil {
+				return stats, err
+			}
+			if proof == nil {
 				event.BizInvalidFlags = entryfast.BizInvalidProofRule
 				events = append(events, event)
 				currentEventTxIDs[event.TxID] = struct{}{}
@@ -168,7 +174,10 @@ func RunProtocolSync(deps SyncDeps, tipHeight uint32) (ProtocolSyncStats, error)
 				continue
 			}
 			binding, ok, err := deps.ValidateStakeBinding(&parsed.Snapshot, parsed.Payload)
-			if err != nil || !ok || binding == nil {
+			if err != nil {
+				return stats, err
+			}
+			if !ok || binding == nil {
 				event.BizInvalidFlags = entryfast.BizInvalidStakeRule
 				events = append(events, event)
 				currentEventTxIDs[event.TxID] = struct{}{}
@@ -185,7 +194,10 @@ func RunProtocolSync(deps SyncDeps, tipHeight uint32) (ProtocolSyncStats, error)
 				continue
 			}
 			item, err := deps.BuildStakeClaimedReward(constant.MEMPOOL_HEIGHT, &parsed.Snapshot, parsed.Payload)
-			if err != nil || item == nil {
+			if err != nil {
+				return stats, err
+			}
+			if item == nil {
 				event.BizInvalidFlags = entryfast.BizInvalidClaimRule
 				events = append(events, event)
 				currentEventTxIDs[event.TxID] = struct{}{}
@@ -206,10 +218,7 @@ func RunProtocolSync(deps SyncDeps, tipHeight uint32) (ProtocolSyncStats, error)
 			}
 			indexerID, ratio, ok, err := deps.ValidateUpdateRatioTx(&parsed.Snapshot, parsed.Payload)
 			if err != nil {
-				event.BizInvalidFlags = entryfast.BizInvalidUnknown
-				events = append(events, event)
-				currentEventTxIDs[event.TxID] = struct{}{}
-				continue
+				return stats, err
 			}
 			if !ok {
 				event.BizInvalidFlags = entryfast.BizInvalidActorNotOwner | entryfast.BizInvalidIndexerNotFound

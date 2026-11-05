@@ -3,6 +3,7 @@ package fast
 import (
 	"bytes"
 	"encoding/hex"
+	"errors"
 	"strings"
 	"testing"
 
@@ -15,18 +16,22 @@ import (
 
 type textBlockDeps struct {
 	BlockDeps
-	validated []string
-	claims    []string
-	events    []pgdb.FIP101InscriptionEvent
+	validationErr error
+	validated     []string
+	claims        []string
+	events        []pgdb.FIP101InscriptionEvent
 }
 
 func (d *textBlockDeps) FillTxInputAddresses(*protocolparser.TxSnapshot, *model.Block) {}
-func (d *textBlockDeps) ResolveBusinessInvalidFlags(_ uint32, tx *protocolparser.TxSnapshot, _ *protocolparser.OpReturnPayload) uint64 {
+func (d *textBlockDeps) ResolveBusinessInvalidFlags(_ uint32, tx *protocolparser.TxSnapshot, _ *protocolparser.OpReturnPayload) (uint64, error) {
 	d.validated = append(d.validated, tx.TxID)
-	if tx.TxID == "business-invalid" {
-		return BizInvalidClaimRule
+	if d.validationErr != nil {
+		return BizInvalidNone, d.validationErr
 	}
-	return BizInvalidNone
+	if tx.TxID == "business-invalid" {
+		return BizInvalidClaimRule, nil
+	}
+	return BizInvalidNone, nil
 }
 func (d *textBlockDeps) HandleClaimedRewardTx(_ uint32, tx *protocolparser.TxSnapshot, _ *protocolparser.OpReturnPayload) error {
 	d.claims = append(d.claims, tx.TxID)
@@ -114,5 +119,20 @@ func TestHandleBlockRecognizesSafeInscription(t *testing.T) {
 	}
 	if len(d.events) != 1 || d.events[0].IndexerID != "100:2" {
 		t.Fatalf("safe inscription was not recognized: %#v", d.events)
+	}
+}
+
+func TestHandleBlockAbortsOnValidationQueryFailure(t *testing.T) {
+	queryErr := errors.New("query unavailable")
+	d := &textBlockDeps{validationErr: queryErr}
+	block := &model.Block{Height: 100, Txs: []*model.Tx{
+		textClaimTx(t, "query-failed", ""),
+		textClaimTx(t, "must-not-run", ""),
+	}}
+	if err := HandleBlockByDeps(d, block); !errors.Is(err, queryErr) {
+		t.Fatalf("query error not propagated: %v", err)
+	}
+	if len(d.validated) != 1 || len(d.claims) != 0 || len(d.events) != 0 {
+		t.Fatal("query failure must stop processing without recording an invalid event")
 	}
 }

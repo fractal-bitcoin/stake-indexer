@@ -28,39 +28,42 @@ type managerBusinessInvalidDeps struct {
 	m *Manager
 }
 
-func (d managerBusinessInvalidDeps) ResolveRegisterInvalidFlags(currentHeight uint32, tx *protocolparser.TxSnapshot, payload *protocolparser.OpReturnPayload) uint64 {
+func (d managerBusinessInvalidDeps) ResolveRegisterInvalidFlags(currentHeight uint32, tx *protocolparser.TxSnapshot, payload *protocolparser.OpReturnPayload) (uint64, error) {
 	if d.m == nil || payload == nil {
-		return BizInvalidUnknown
+		return BizInvalidUnknown, nil
 	}
 	return d.m.resolveRegisterInvalidFlags(currentHeight, tx, payload)
 }
 
-func (d managerBusinessInvalidDeps) ResolveUpdateRatioInvalidFlags(currentHeight uint32, payload *protocolparser.OpReturnPayload) uint64 {
+func (d managerBusinessInvalidDeps) ResolveUpdateRatioInvalidFlags(currentHeight uint32, payload *protocolparser.OpReturnPayload) (uint64, error) {
 	if d.m == nil || payload == nil {
-		return BizInvalidUnknown
+		return BizInvalidUnknown, nil
 	}
 	indexerID, err := d.m.normalizeIndexerIDAtHeight(payload.Get(protocolparser.OpFieldIndexerID), currentHeight)
 	if err != nil || strings.TrimSpace(indexerID) == "" {
-		return BizInvalidIndexerNotFound
+		return BizInvalidIndexerNotFound, nil
 	}
 	userAddress, err := d.m.getIndexerUserAddressForAuth(indexerID)
-	if err != nil || strings.TrimSpace(userAddress) == "" {
-		return BizInvalidIndexerNotFound
+	if err != nil {
+		return BizInvalidNone, err
+	}
+	if strings.TrimSpace(userAddress) == "" {
+		return BizInvalidIndexerNotFound, nil
 	}
 	actorAddress := strings.TrimSpace(payload.Get(protocolparser.OpFieldActorAddr))
 	if actorAddress == "" || actorAddress != userAddress {
-		return BizInvalidActorNotOwner
+		return BizInvalidActorNotOwner, nil
 	}
 	ratio, ok := protocolparser.ParseRatio(payload.Get(protocolparser.OpFieldIndexRatio))
 	if !ok || !isValidCommissionRatio(ratio) {
-		return BizInvalidCommissionRule
+		return BizInvalidCommissionRule, nil
 	}
 	if hasDelayed, err := d.m.hasUneffectiveDelayedCommissionRatio(indexerID, currentHeight); err != nil {
-		return BizInvalidUnknown
+		return BizInvalidNone, err
 	} else if hasDelayed {
-		return BizInvalidCommissionRule
+		return BizInvalidCommissionRule, nil
 	}
-	return BizInvalidNone
+	return BizInvalidNone, nil
 }
 
 func (d managerBusinessInvalidDeps) BuildStakeProof(currentHeight uint32, tx *protocolparser.TxSnapshot, payload *protocolparser.OpReturnPayload) (bool, error) {
@@ -84,23 +87,26 @@ func (d managerBusinessInvalidDeps) BuildStakeClaimedReward(currentHeight uint32
 	return item != nil, err
 }
 
-func (m *Manager) resolveBusinessInvalidFlags(currentHeight uint32, tx *protocolparser.TxSnapshot, payload *protocolparser.OpReturnPayload) uint64 {
+func (m *Manager) resolveBusinessInvalidFlags(currentHeight uint32, tx *protocolparser.TxSnapshot, payload *protocolparser.OpReturnPayload) (uint64, error) {
 	return m.resolveBusinessInvalidFlagsWithOptions(currentHeight, tx, payload)
 }
 
-func (m *Manager) resolveFastBlockBusinessInvalidFlags(currentHeight uint32, tx *protocolparser.TxSnapshot, payload *protocolparser.OpReturnPayload) uint64 {
+func (m *Manager) resolveFastBlockBusinessInvalidFlags(currentHeight uint32, tx *protocolparser.TxSnapshot, payload *protocolparser.OpReturnPayload) (uint64, error) {
 	return m.resolveBusinessInvalidFlagsWithOptions(currentHeight, tx, payload)
 }
 
-func (m *Manager) resolveBusinessInvalidFlagsWithOptions(currentHeight uint32, tx *protocolparser.TxSnapshot, payload *protocolparser.OpReturnPayload) uint64 {
+func (m *Manager) resolveBusinessInvalidFlagsWithOptions(currentHeight uint32, tx *protocolparser.TxSnapshot, payload *protocolparser.OpReturnPayload) (uint64, error) {
 	if m == nil {
-		return BizInvalidUnknown
+		return BizInvalidUnknown, nil
 	}
-	flags := entryfast.ResolveBusinessInvalidFlags(managerBusinessInvalidDeps{
+	flags, err := entryfast.ResolveBusinessInvalidFlags(managerBusinessInvalidDeps{
 		m: m,
 	}, currentHeight, tx, payload)
+	if err != nil {
+		return BizInvalidNone, err
+	}
 	m.logRegisterAnalysisResult(currentHeight, tx, payload, flags)
-	return flags
+	return flags, nil
 }
 
 func (m *Manager) logRegisterAnalysisResult(currentHeight uint32, tx *protocolparser.TxSnapshot, payload *protocolparser.OpReturnPayload, flags uint64) {
@@ -167,39 +173,39 @@ func bizInvalidReasonNames(flags uint64) []string {
 	return reasons
 }
 
-func (m *Manager) resolveRegisterInvalidFlags(currentHeight uint32, tx *protocolparser.TxSnapshot, payload *protocolparser.OpReturnPayload) uint64 {
+func (m *Manager) resolveRegisterInvalidFlags(currentHeight uint32, tx *protocolparser.TxSnapshot, payload *protocolparser.OpReturnPayload) (uint64, error) {
 	if m == nil || payload == nil {
-		return BizInvalidUnknown
+		return BizInvalidUnknown, nil
 	}
 
 	userAddress := normalizeUserAddress(payload.Get(protocolparser.OpFieldActorAddr))
 	if userAddress == "" {
-		return BizInvalidRegisterRule
+		return BizInvalidRegisterRule, nil
 	}
 	ratio, ok := protocolparser.ParseRatio(payload.Get(protocolparser.OpFieldIndexRatio))
 	if !ok || !isValidCommissionRatio(ratio) {
-		return BizInvalidRegisterRule
+		return BizInvalidRegisterRule, nil
 	}
 	if m.registerOwnerSeen == nil {
 		m.registerOwnerSeen = make(map[string]struct{})
 	}
 	if _, exists := m.registerOwnerSeen[userAddress]; exists {
-		return BizInvalidRegisterRule
+		return BizInvalidRegisterRule, nil
 	}
 	if m.hasStagedRegisterOwner(userAddress) {
-		return BizInvalidRegisterRule
+		return BizInvalidRegisterRule, nil
 	}
 
 	exists, err := pgdb.ExistsStakeIndexerRegisterByUserAddress(m.ctx, userAddress)
 	if err != nil {
-		return BizInvalidUnknown
+		return BizInvalidNone, err
 	}
 	if exists {
-		return BizInvalidRegisterRule
+		return BizInvalidRegisterRule, nil
 	}
 
 	m.registerOwnerSeen[userAddress] = struct{}{}
-	return BizInvalidNone
+	return BizInvalidNone, nil
 }
 
 func (m *Manager) hasStagedRegisterOwner(userAddress string) bool {

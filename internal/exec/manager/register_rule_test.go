@@ -31,10 +31,10 @@ func TestResolveBusinessInvalidFlags_RegisterOwnerOnlyOneIndexer(t *testing.T) {
 		},
 	}
 
-	if flags := m.resolveBusinessInvalidFlags(100, tx1, payload1); flags != BizInvalidNone {
+	if flags, err := m.resolveBusinessInvalidFlags(100, tx1, payload1); err != nil || flags != BizInvalidNone {
 		t.Fatalf("first register should be valid, got flags=%d", flags)
 	}
-	if flags := m.resolveBusinessInvalidFlags(100, tx2, payload2); flags != BizInvalidRegisterRule {
+	if flags, err := m.resolveBusinessInvalidFlags(100, tx2, payload2); err != nil || flags != BizInvalidRegisterRule {
 		t.Fatalf("second register with same owner should be invalid, got flags=%d", flags)
 	}
 }
@@ -51,7 +51,10 @@ func TestResolveBusinessInvalidFlags_RegisterRejectsCommissionAboveLimit(t *test
 			protocolparser.OpFieldIndexRatio: "0.16000000",
 		},
 	}
-	flags := m.resolveBusinessInvalidFlags(100, &protocolparser.TxSnapshot{TxID: "tx-high-ratio", TxIdx: 8}, payload)
+	flags, err := m.resolveBusinessInvalidFlags(100, &protocolparser.TxSnapshot{TxID: "tx-high-ratio", TxIdx: 8}, payload)
+	if err != nil {
+		t.Fatal(err)
+	}
 	if flags != BizInvalidRegisterRule {
 		t.Fatalf("register with ratio above 15%% should be invalid, got flags=%d", flags)
 	}
@@ -81,10 +84,10 @@ func TestResolveBusinessInvalidFlags_RegisterOwnerCaseSensitive(t *testing.T) {
 		},
 	}
 
-	if flags := m.resolveBusinessInvalidFlags(100, tx1, payload1); flags != BizInvalidNone {
+	if flags, err := m.resolveBusinessInvalidFlags(100, tx1, payload1); err != nil || flags != BizInvalidNone {
 		t.Fatalf("first register should be valid, got flags=%d", flags)
 	}
-	if flags := m.resolveBusinessInvalidFlags(100, tx2, payload2); flags != BizInvalidNone {
+	if flags, err := m.resolveBusinessInvalidFlags(100, tx2, payload2); err != nil || flags != BizInvalidNone {
 		t.Fatalf("second register with different-case owner should be valid in case-sensitive mode, got flags=%d", flags)
 	}
 }
@@ -112,7 +115,7 @@ func TestResolveBusinessInvalidFlags_RegisterIgnoresAllowlistWindow(t *testing.T
 			protocolparser.OpFieldIndexRatio: "0.15000000",
 		},
 	}
-	if flags := m.resolveFastBlockBusinessInvalidFlags(100, &protocolparser.TxSnapshot{TxID: "tx-2", TxIdx: 2}, payload); flags != BizInvalidNone {
+	if flags, err := m.resolveFastBlockBusinessInvalidFlags(100, &protocolparser.TxSnapshot{TxID: "tx-2", TxIdx: 2}, payload); err != nil || flags != BizInvalidNone {
 		t.Fatalf("register should ignore reward allowlist, got flags=%d", flags)
 	}
 }
@@ -140,7 +143,15 @@ func TestResolveBusinessInvalidFlags_RegisterIgnoresRewardAllowlist(t *testing.T
 			protocolparser.OpFieldIndexRatio: "0.12000000",
 		},
 	}
-	if flags := m.resolveBusinessInvalidFlags(100, &protocolparser.TxSnapshot{TxID: "tx-3", TxIdx: 2}, payload); flags != BizInvalidNone {
+	if flags, err := m.resolveBusinessInvalidFlags(100, &protocolparser.TxSnapshot{TxID: "tx-3", TxIdx: 2}, payload); err != nil || flags != BizInvalidNone {
 		t.Fatalf("register allowlist should be ignored without enforcement, got flags=%d", flags)
+	}
+}
+
+func TestMalformedIndexerIDRemainsBusinessInvalid(t *testing.T) {
+	m := NewManager(conf.DefaultConfig())
+	payload := &protocolparser.OpReturnPayload{Tag: protocolparser.TagProveStake, Fields: map[string]string{protocolparser.OpFieldIndexerID: "invalid"}}
+	if flags, err := m.resolveBusinessInvalidFlags(100, &protocolparser.TxSnapshot{}, payload); err != nil || flags != BizInvalidProofRule {
+		t.Fatalf("malformed indexer ID must remain invalid: flags=%d err=%v", flags, err)
 	}
 }

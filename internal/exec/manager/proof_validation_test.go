@@ -53,7 +53,10 @@ func TestResolveBusinessInvalidFlags_ProveAllowsFutureHeight(t *testing.T) {
 		},
 	}
 
-	flags := m.resolveBusinessInvalidFlags(100, tx, payload)
+	flags, err := m.resolveBusinessInvalidFlags(100, tx, payload)
+	if err != nil {
+		t.Fatal(err)
+	}
 	if flags != BizInvalidNone {
 		t.Fatalf("unexpected invalid flags: %d", flags)
 	}
@@ -76,7 +79,10 @@ func TestResolveBusinessInvalidFlags_ProveRequiresRegisteredIndexer(t *testing.T
 		},
 	}
 
-	flags := m.resolveBusinessInvalidFlags(100, tx, payload)
+	flags, err := m.resolveBusinessInvalidFlags(100, tx, payload)
+	if err != nil {
+		t.Fatal(err)
+	}
 	if flags != BizInvalidProofRule {
 		t.Fatalf("prove with unregistered indexer should be invalid, got flags=%d", flags)
 	}
