@@ -1,6 +1,8 @@
 package rollback
 
 import (
+	"context"
+	"errors"
 	"fmt"
 	"stake_indexer/constant"
 	idxbootstrap "stake_indexer/internal/component/init"
@@ -10,7 +12,45 @@ import (
 	redis "github.com/go-redis/redis/v8"
 )
 
-func RollbackIndexerFromHeight(fromHeight uint32) error {
+// ErrRollbackIncomplete forbids automatic retries after potentially partial writes.
+var ErrRollbackIncomplete = errors.New("indexer rollback requires manual recovery")
+
+const indexerRollbackMarkerKey = "si:rollback:in_progress"
+
+// A marker has no expiry: interrupted rollbacks require manual recovery.
+func EnsureNoIncompleteRollback(checkCtx context.Context) error {
+	if rdb.RdbBalanceClient == nil {
+		return fmt.Errorf("cannot check rollback marker: Redis is not initialized")
+	}
+	marker, err := rdb.RdbBalanceClient.Get(checkCtx, indexerRollbackMarkerKey).Result()
+	if err == redis.Nil {
+		return nil
+	}
+	if err != nil {
+		return fmt.Errorf("read rollback marker failed: %w", err)
+	}
+	return fmt.Errorf("unfinished indexer rollback %q; manual recovery required before restart", marker)
+}
+
+func startIndexerRollback(fromHeight, toHeight uint32) error {
+	ok, err := rdb.RdbBalanceClient.SetNX(ctx, indexerRollbackMarkerKey, fmt.Sprintf("%d:%d", fromHeight, toHeight), 0).Result()
+	if err != nil {
+		return fmt.Errorf("write rollback marker failed: %w", err)
+	}
+	if !ok {
+		return fmt.Errorf("unfinished rollback marker already exists")
+	}
+	return nil
+}
+
+func completeIndexerRollback() error {
+	return rdb.RdbBalanceClient.Del(ctx, indexerRollbackMarkerKey).Err()
+}
+
+func RollbackIndexerFromHeight(fromHeight uint32) (err error) {
+	if err := EnsureNoIncompleteRollback(ctx); err != nil {
+		return fmt.Errorf("%w: %w", ErrRollbackIncomplete, err)
+	}
 	utxoLatest, utxoExists, err := GetIndexerUtxoHeight()
 	if err != nil {
 		return err
@@ -41,6 +81,16 @@ func RollbackIndexerFromHeight(fromHeight uint32) error {
 		return fmt.Errorf("rollback range exceeds undo retention: from=%d utxo_latest=%d retention=%d", fromHeight, utxoLatest, indexerUndoRetentionDistance)
 	}
 
+	// Persist the marker before the first mutation, separately from the work.
+	// Even a lost response to this write must stop automatic retries.
+	if err := startIndexerRollback(fromHeight, maxHeight); err != nil {
+		return fmt.Errorf("%w: %w", ErrRollbackIncomplete, err)
+	}
+	defer func() {
+		if err != nil {
+			err = fmt.Errorf("%w: %w", ErrRollbackIncomplete, err)
+		}
+	}()
 	if err := rollbackRealtimeBalanceFromHeight(fromHeight); err != nil {
 		return err
 	}
@@ -79,7 +129,7 @@ func RollbackIndexerFromHeight(fromHeight uint32) error {
 	if err := idxbootstrap.InitIndexerStatusCache(ctx); err != nil {
 		return fmt.Errorf("rebuild indexer status cache after rollback failed: %w", err)
 	}
-	return nil
+	return completeIndexerRollback()
 }
 
 func rollbackUtxoOneBlock(height uint32) error {
@@ -127,12 +177,13 @@ func rollbackRealtimeBalanceFromHeight(fromHeight uint32) error {
 	stakeAddrToInfo := make(map[string]stakeAddressInfo)
 	if pgdb.StakeDB != nil {
 		bindings, err := pgdb.ListStakeBindingsUpToHeight(ctx, uint32(current))
-		if err == nil {
-			for _, b := range bindings {
-				stakeAddrToInfo[b.StakeAddress] = stakeAddressInfo{
-					Address:   b.UserAddress,
-					IndexerID: b.IndexerID,
-				}
+		if err != nil {
+			return fmt.Errorf("load stake bindings for rollback failed: %w", err)
+		}
+		for _, b := range bindings {
+			stakeAddrToInfo[b.StakeAddress] = stakeAddressInfo{
+				Address:   b.UserAddress,
+				IndexerID: b.IndexerID,
 			}
 		}
 	}
@@ -214,4 +265,3 @@ func rollbackRealtimeBalanceFromHeight(fromHeight uint32) error {
 	pipe.Close()
 	return nil
 }
-

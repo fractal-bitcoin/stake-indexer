@@ -2,6 +2,7 @@ package main
 
 import (
 	"context"
+	"errors"
 	"fmt"
 	"net/http"
 	"os"
@@ -76,6 +77,9 @@ func bootstrap() error {
 	if err := rdb.InitAll("conf/rdb_balance.yaml", "conf/rdb_utxo.yaml"); err != nil {
 		return fmt.Errorf("init redis failed: %w", err)
 	}
+	if err := idxrollback.EnsureNoIncompleteRollback(context.Background()); err != nil {
+		return err
+	}
 	if conf.StakeRewardCfg.EnableMempoolIndexing {
 		if err := idxbootstrap.ResetMempoolSnapshotOnStartup(context.Background()); err != nil {
 			return fmt.Errorf("reset mempool snapshot on startup failed: %w", err)
@@ -134,6 +138,10 @@ func syncBlockIndexer() {
 
 		rolledBack, rollbackFrom, err := idxrollback.RollbackCheckWithFloor(100, indexStartHeight)
 		if err != nil {
+			if errors.Is(err, idxrollback.ErrRollbackIncomplete) {
+				logger.Log.Fatal("indexer rollback failed; manual recovery required", zap.Error(err))
+				return
+			}
 			logger.Log.Warn("syncBlockIndexer reconcile indexer recent blocks failed", zap.Error(err))
 			time.Sleep(retryInterval)
 			continue
