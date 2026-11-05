@@ -143,7 +143,12 @@ func GetPendingConsumerHeight() (uint32, bool, error) {
 	return uint32(v), true, nil
 }
 
-func consumePendingRewardSnapshotBlock(height uint32) (bool, error) {
+func consumePendingRewardSnapshotBlock(height uint32) (ok bool, err error) {
+	defer func() {
+		if err != nil {
+			pendingRewardSyncManager.DiscardRewardChanges()
+		}
+	}()
 	syncBlock, err := pgdb.GetSyncBlock(ctx, height)
 	if err != nil {
 		return false, err

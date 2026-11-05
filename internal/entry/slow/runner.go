@@ -21,6 +21,7 @@ type RewardSyncManager interface {
 	LoadStakeBindingsToHeight(height uint32, withBalance bool) error
 	StageStakeBalanceDeltas(addressDeltas map[string]int64)
 	ApplyFIP101EventsForSnapshot(height uint32, events []pgdb.FIP101InscriptionEvent) error
+	DiscardRewardChanges()
 	SubmitBalanceBlock(block protocolparser.BlockSnapshot) error
 	FlushBalanceChangesWithFinalizer(finalizer func(redis.Pipeliner)) error
 }
@@ -175,7 +176,12 @@ func GetSnapshotConsumerHeight() (uint32, bool, error) {
 	return uint32(v), true, nil
 }
 
-func consumeRewardSnapshotBlock(height uint32) (bool, error) {
+func consumeRewardSnapshotBlock(height uint32) (ok bool, err error) {
+	defer func() {
+		if err != nil {
+			rewardSyncManager.DiscardRewardChanges()
+		}
+	}()
 	syncBlock, err := pgdb.GetSyncBlock(ctx, height)
 	if err != nil {
 		return false, err

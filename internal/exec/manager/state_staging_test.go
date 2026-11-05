@@ -11,6 +11,29 @@ import (
 	redis "github.com/go-redis/redis/v8"
 )
 
+func TestFailedRewardCalculationDiscardsUncommittedStakeDeltas(t *testing.T) {
+	for _, pending := range []bool{false, true} {
+		m := newManagerWithMode(conf.DefaultConfig(), pending)
+		// Simulate the committed snapshot loaded before processing height 101.
+		m.cacheStakeBinding("user", "12:3", "8", "stake")
+		m.stakeBindingsLoadedHeight = 101
+		m.indexerToAddrStakeAmount["12:3"] = map[string]uint64{"user": 100}
+		m.StageStakeBalanceDeltas(map[string]int64{"stake": 20})
+		m.stageIncrBy("uncommitted reward", 10)
+		m.DiscardRewardChanges()
+		if m.stakeBindingsLoadedHeight != 0 || len(m.stakeAddrToIndexer) != 0 || len(m.indexerToAddrStakeAmount) != 0 || len(m.indexerToUserStakeAddress) != 0 || !m.slowState.isEmpty() {
+			t.Fatal("failed attempt must force reload and discard all staged changes")
+		}
+		// The next attempt loads the unchanged committed snapshot and applies once.
+		m.cacheStakeBinding("user", "12:3", "8", "stake")
+		m.indexerToAddrStakeAmount["12:3"] = map[string]uint64{"user": 100}
+		m.StageStakeBalanceDeltas(map[string]int64{"stake": 20})
+		if got := m.indexerToAddrStakeAmount["12:3"]["user"]; got != 120 {
+			t.Fatalf("retried stake = %d, want 120", got)
+		}
+	}
+}
+
 // The fake implements only integer hash increments. An accidental read or
 // absolute write panics, so the test also guards the Redis command contract.
 type pendingTotalClient struct {

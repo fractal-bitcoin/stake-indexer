@@ -10,6 +10,14 @@ import (
 	redis "github.com/go-redis/redis/v8"
 )
 
+func (m *Manager) DiscardRewardChanges() {
+	m.slowState = newSlowWriteState()
+	m.stakeBindingsLoadedHeight = 0
+	m.stakeAddrToIndexer = make(map[string]StakeAddressInfo)
+	m.indexerToAddrStakeAmount = make(map[string]map[string]uint64)
+	m.indexerToUserStakeAddress = make(map[string]map[string]string)
+}
+
 type slowWriteState struct {
 	hset        map[string]map[string]interface{}
 	hincrBy     map[string]map[string]int64
