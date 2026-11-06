@@ -34,40 +34,6 @@ func EnsureNoPreparedSyncBlocks(ctx context.Context) error {
 	return fmt.Errorf("uncommitted sync block at height %d; partial writes may exist, manual recovery required before restart", height)
 }
 
-func UpsertSyncBlock(ctx context.Context, tx *sql.Tx, block SyncBlock) error {
-	if StakeDB == nil {
-		return nil
-	}
-	execer := stakeExecer(StakeDB)
-	const sqlText = `
-INSERT INTO sync_blocks (
-    height, block_hash, parent_hash, version, coinbase_reward, state, is_reward_block_version
-) VALUES ($1,$2,$3,$4,$5,$6,$7)
-ON CONFLICT (height) DO UPDATE
-SET
-    block_hash = EXCLUDED.block_hash,
-    parent_hash = EXCLUDED.parent_hash,
-    version = EXCLUDED.version,
-    coinbase_reward = EXCLUDED.coinbase_reward,
-    state = EXCLUDED.state,
-    is_reward_block_version = EXCLUDED.is_reward_block_version
-`
-	if _, err := execer.ExecContext(
-		ctx,
-		sqlText,
-		block.Height,
-		block.BlockHash,
-		block.ParentHash,
-		block.Version,
-		block.CoinbaseReward,
-		block.State,
-		isRewardBlockVersionByVersion(block.Version),
-	); err != nil {
-		return fmt.Errorf("upsert sync block failed: %w", err)
-	}
-	return nil
-}
-
 func UpsertSyncBlocksBatch(ctx context.Context, tx *sql.Tx, blocks []SyncBlock) error {
 	if StakeDB == nil || len(blocks) == 0 {
 		return nil
