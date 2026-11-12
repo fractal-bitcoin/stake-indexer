@@ -388,11 +388,14 @@ func (m *Manager) loadInputAddressAndSatoshi(in *model.TxIn) (string, uint64, bo
 	if err == nil && len(raw) > 0 {
 		txo := &model.TxoData{}
 		if txo.Unmarshal(raw) {
-			address := strings.TrimSpace(protocolparser.AddressFromTxoData(txo))
+			address := m.addressFromInputScript(txo.PkScript)
 			if address != "" {
 				m.mempoolOutpointCache[in.InputOutpointKey] = mempoolOutpointInfo{Address: address, Satoshi: txo.Satoshi}
 				return address, txo.Satoshi, true
 			}
+			// The stored prevout is authoritative. A rejected script must not
+			// fall back to another source or enter the address-only cache.
+			return "", 0, false
 		}
 	}
 
@@ -428,7 +431,7 @@ func (m *Manager) loadInputAddressAndSatoshiFromMempool(in *model.TxIn) (string,
 		return "", 0, false
 	}
 
-	address := strings.TrimSpace(protocolparser.AddressFromPkScript(out.PkScript))
+	address := m.addressFromInputScript(out.PkScript)
 	if address == "" {
 		return "", 0, false
 	}

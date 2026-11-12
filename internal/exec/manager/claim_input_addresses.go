@@ -3,9 +3,35 @@ package indexer
 import (
 	"strings"
 
+	"github.com/btcsuite/btcd/chaincfg"
+	"github.com/btcsuite/btcd/txscript"
+
 	stake "stake_indexer/internal/parser/protocol"
 	"stake_indexer/model"
 )
+
+// A bare multisig's first address alone does not establish the sender.
+// Only collapse it to one address after every public key passes the allowlist.
+func (m *Manager) addressFromInputScript(pkScript []byte) string {
+	class, addresses, _, err := txscript.ExtractPkScriptAddrs(pkScript, &chaincfg.MainNetParams)
+	if err != nil || len(addresses) == 0 || class == txscript.NonStandardTy {
+		return ""
+	}
+	if class == txscript.MultiSigTy {
+		pubKeys, _, err := txscript.CalcMultiSigStats(pkScript)
+		// ExtractPkScriptAddrs skips invalid public keys. Do not accept a
+		// partial address list as evidence that all keys are trusted.
+		if err != nil || pubKeys != len(addresses) {
+			return ""
+		}
+		for _, address := range addresses {
+			if !m.isRewardClaimSenderAddress(address.EncodeAddress()) {
+				return ""
+			}
+		}
+	}
+	return addresses[0].EncodeAddress()
+}
 
 func (m *Manager) fillTxInputAddressesFromBlock(tx *stake.TxSnapshot, block *model.Block) {
 	if tx == nil || block == nil || block.ParseData == nil || len(tx.Inputs) == 0 {
@@ -20,7 +46,7 @@ func (m *Manager) fillTxInputAddressesFromBlock(tx *stake.TxSnapshot, block *mod
 		if data == nil {
 			continue
 		}
-		address := strings.TrimSpace(stake.AddressFromTxoData(data))
+		address := m.addressFromInputScript(data.PkScript)
 		if address == "" {
 			continue
 		}

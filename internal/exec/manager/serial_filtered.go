@@ -6,15 +6,11 @@ import (
 	"stake_indexer/constant"
 	"stake_indexer/internal/component/redis"
 	"stake_indexer/model"
-	"stake_indexer/utils"
 
-	"github.com/btcsuite/btcd/chaincfg"
 	redis "github.com/go-redis/redis/v8"
 )
 
-type trackStakeAddressFn func(address string) bool
-
-func parseGetSpentStakeUtxoData(block *model.ProcessBlock, shouldTrack trackStakeAddressFn) (valid bool) {
+func (manager *Manager) parseGetSpentStakeUtxoData(block *model.ProcessBlock) (valid bool) {
 	valid = true
 	if block == nil {
 		return valid
@@ -29,7 +25,7 @@ func parseGetSpentStakeUtxoData(block *model.ProcessBlock, shouldTrack trackStak
 	for outpointKey := range block.SpentUtxoKeysMap {
 		if data, ok := block.NewUtxoDataMap[outpointKey]; ok {
 			delete(block.NewUtxoDataMap, outpointKey)
-			if !shouldTrackTxoData(data, shouldTrack) {
+			if !manager.shouldTrackTxoData(data) {
 				continue
 			}
 			block.SpentUtxoDataMap[outpointKey] = data
@@ -38,11 +34,11 @@ func parseGetSpentStakeUtxoData(block *model.ProcessBlock, shouldTrack trackStak
 
 		if data, ok := model.GlobalNewUtxoDataMap[outpointKey]; ok {
 			delete(model.GlobalNewUtxoDataMap, outpointKey)
-			if !shouldTrackTxoData(data, shouldTrack) {
+			if !manager.shouldTrackTxoData(data) {
 				continue
 			}
 			block.SpentUtxoDataMap[outpointKey] = data
-			addTrackedAddressDelta(block, data, -int64(data.Satoshi), shouldTrack)
+			manager.addTrackedAddressDelta(block, data, -int64(data.Satoshi))
 			continue
 		}
 
@@ -69,38 +65,38 @@ func parseGetSpentStakeUtxoData(block *model.ProcessBlock, shouldTrack trackStak
 
 		d := &model.TxoData{}
 		d.Unmarshal([]byte(res))
-		if !shouldTrackTxoData(d, shouldTrack) {
+		if !manager.shouldTrackTxoData(d) {
 			continue
 		}
 
 		block.SpentUtxoDataMap[outpointKey] = d
 		model.GlobalSpentUtxoDataMap[outpointKey] = d
 		model.GlobalDeleteUtxoKeysMap[outpointKey] = struct{}{}
-		addTrackedAddressDelta(block, d, -int64(d.Satoshi), shouldTrack)
+		manager.addTrackedAddressDelta(block, d, -int64(d.Satoshi))
 	}
 
 	return valid
 }
 
-func updateStakeUtxoInMap(block *model.ProcessBlock, shouldTrack trackStakeAddressFn) {
+func (m *Manager) updateStakeUtxoInMap(block *model.ProcessBlock) {
 	if block == nil {
 		return
 	}
 
 	filteredNew := make(map[string]*model.TxoData, len(block.NewUtxoDataMap))
 	for outpointKey, data := range block.NewUtxoDataMap {
-		if !shouldTrackTxoData(data, shouldTrack) {
+		if !m.shouldTrackTxoData(data) {
 			continue
 		}
 		filteredNew[outpointKey] = data
 		model.GlobalNewUtxoDataMap[outpointKey] = data
-		addTrackedAddressDelta(block, data, int64(data.Satoshi), shouldTrack)
+		m.addTrackedAddressDelta(block, data, int64(data.Satoshi))
 	}
 	block.NewUtxoDataMap = filteredNew
 
 	filteredSpent := make(map[string]*model.TxoData, len(block.SpentUtxoDataMap))
 	for outpointKey, data := range block.SpentUtxoDataMap {
-		if !shouldTrackTxoData(data, shouldTrack) {
+		if !m.shouldTrackTxoData(data) {
 			continue
 		}
 		filteredSpent[outpointKey] = data
@@ -108,30 +104,27 @@ func updateStakeUtxoInMap(block *model.ProcessBlock, shouldTrack trackStakeAddre
 	block.SpentUtxoDataMap = filteredSpent
 }
 
-func shouldTrackTxoData(data *model.TxoData, shouldTrack trackStakeAddressFn) bool {
+func (m *Manager) shouldTrackTxoData(data *model.TxoData) bool {
 	if data == nil {
 		return false
 	}
-	if shouldTrack == nil {
-		return true
-	}
-	address, err := utils.GetAddressFromScript(data.PkScript, &chaincfg.MainNetParams)
-	if err != nil || address == "" {
+	address := m.addressFromInputScript(data.PkScript)
+	if address == "" {
 		return false
 	}
-	return shouldTrack(address)
+	return m.shouldTrackStakeAddress(address)
 }
 
-func addTrackedAddressDelta(block *model.ProcessBlock, data *model.TxoData, delta int64, shouldTrack trackStakeAddressFn) {
+func (m *Manager) addTrackedAddressDelta(block *model.ProcessBlock, data *model.TxoData, delta int64) {
 	if data == nil || delta == 0 {
 		return
 	}
 
-	address, err := utils.GetAddressFromScript(data.PkScript, &chaincfg.MainNetParams)
-	if err != nil || address == "" {
+	address := m.addressFromInputScript(data.PkScript)
+	if address == "" {
 		return
 	}
-	if shouldTrack != nil && !shouldTrack(address) {
+	if !m.shouldTrackStakeAddress(address) {
 		return
 	}
 

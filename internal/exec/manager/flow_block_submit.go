@@ -3,10 +3,10 @@ package indexer
 import (
 	"context"
 	"stake_indexer/constant"
-	"stake_indexer/internal/exec/manager/parallel"
-	rollbackpkg "stake_indexer/internal/entry/rollback"
 	"stake_indexer/internal/component/log"
 	"stake_indexer/internal/component/redis"
+	rollbackpkg "stake_indexer/internal/entry/rollback"
+	"stake_indexer/internal/exec/manager/parallel"
 	"stake_indexer/model"
 	"sync"
 	"sync/atomic"
@@ -29,7 +29,7 @@ func ParseBlockParallel(block *model.Block) {
 
 // ParseBlockSerialStart runs serial steps that depend on UTXO data.
 func ParseBlockSerialStart(m *Manager, block *model.Block) {
-	valid := parseGetSpentStakeUtxoData(block.ParseData, m.shouldTrackStakeAddress)
+	valid := m.parseGetSpentStakeUtxoData(block.ParseData)
 	if !valid {
 		model.NeedStop = true
 		return
@@ -37,7 +37,7 @@ func ParseBlockSerialStart(m *Manager, block *model.Block) {
 }
 
 func ParseBlockSerialFinalize(m *Manager, block *model.Block) {
-	updateStakeUtxoInMap(block.ParseData, m.shouldTrackStakeAddress)
+	m.updateStakeUtxoInMap(block.ParseData)
 	if err := rollbackpkg.PersistIndexerBlockArtifacts(block); err != nil {
 		logger.Log.Error("persist indexer block artifacts failed", zap.Error(err), zap.Uint32("height", block.Height))
 		panic(err)
@@ -166,5 +166,3 @@ func updateUtxoInPikaAdd(utxoToRestore map[string]*model.TxoData) bool {
 	logger.Log.Info("UpdateUtxoInPikaAdd finished")
 	return true
 }
-
-
