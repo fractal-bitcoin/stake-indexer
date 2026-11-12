@@ -332,6 +332,15 @@ func parseStrictFIP101InscriptionFromTx(tx *model.Tx) (*OpReturnPayload, string,
 		if len(wits) < 2 {
 			continue
 		}
+		// Annex is the final witness element when its first byte is 0x50.
+		// Remove it before distinguishing key-path from script-path layout.
+		lastWitness := wits[len(wits)-1].Script
+		if len(lastWitness) > 0 && lastWitness[0] == txscript.TaprootAnnexTag {
+			wits = wits[:len(wits)-1]
+			if len(wits) < 2 {
+				continue
+			}
+		}
 		tapScript := wits[len(wits)-2].Script
 		if len(tapScript) == 0 {
 			continue
