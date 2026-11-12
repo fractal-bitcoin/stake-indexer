@@ -32,42 +32,6 @@ func (m *Manager) SyncMempoolProtocolTxs(tipHeight uint32) (MempoolProtocolSyncS
 	return mempoolflow.RunProtocolSync(managerMempoolSyncDeps{m: m, tipHeight: tipHeight}, tipHeight)
 }
 
-func normalizeMempoolEntries(entries []string) ([]string, bool) {
-	trimmed := make([]string, 0, len(entries))
-	for _, item := range entries {
-		item = strings.TrimSpace(item)
-		if item == "" {
-			continue
-		}
-		trimmed = append(trimmed, item)
-	}
-	if len(trimmed) == 0 {
-		return nil, false
-	}
-
-	txidMode := true
-	sample := len(trimmed)
-	if sample > 8 {
-		sample = 8
-	}
-	for i := 0; i < sample; i++ {
-		if !isLikelyTxIDHex(trimmed[i]) {
-			txidMode = false
-			break
-		}
-	}
-	return trimmed, txidMode
-}
-
-func isLikelyTxIDHex(raw string) bool {
-	raw = strings.TrimSpace(raw)
-	if len(raw) != 64 {
-		return false
-	}
-	_, err := hex.DecodeString(raw)
-	return err == nil
-}
-
 func decodeRawMempoolTx(rawHex string) (*model.Tx, error) {
 	rawHex = strings.TrimSpace(rawHex)
 	if rawHex == "" {

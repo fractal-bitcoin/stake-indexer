@@ -15,6 +15,7 @@ type preparedBlockConnector struct {
 	prepared        bool
 	err             error
 	allocatedReward []driver.Value
+	query           func(string, []driver.NamedValue) (driver.Rows, error)
 }
 
 func (c preparedBlockConnector) Driver() driver.Driver { return nil }
@@ -28,7 +29,10 @@ type preparedBlockConn struct {
 }
 
 func (c *preparedBlockConn) Close() error { return nil }
-func (c *preparedBlockConn) QueryContext(_ context.Context, q string, _ []driver.NamedValue) (driver.Rows, error) {
+func (c *preparedBlockConn) QueryContext(_ context.Context, q string, args []driver.NamedValue) (driver.Rows, error) {
+	if c.connector.query != nil {
+		return c.connector.query(q, args)
+	}
 	if strings.Contains(q, "SELECT height, block_reward_amount, release_percent FROM stake_allocated_rewards ORDER BY height DESC, id DESC LIMIT 1") {
 		return &allocatedRewardRows{values: c.connector.allocatedReward}, c.connector.err
 	}
@@ -39,6 +43,53 @@ func (c *preparedBlockConn) QueryContext(_ context.Context, q string, _ []driver
 }
 
 type allocatedRewardRows struct{ values []driver.Value }
+
+type rewardPoolRows struct{ allocatedRewardRows }
+
+func (*rewardPoolRows) Columns() []string {
+	return []string{"allocated_amount", "claimed_amount", "pending_claimed_amount"}
+}
+
+func TestRewardPoolLiabilityQueryCoversAllRewardTypes(t *testing.T) {
+	oldDB := StakeDB
+	t.Cleanup(func() { StakeDB = oldDB })
+	for _, tc := range []struct {
+		name string
+		want StakeRewardPoolLiability
+	}{
+		{"before confirmation", StakeRewardPoolLiability{AllocatedAmount: 100, PendingClaimedAmount: 40}},
+		{"after confirmation", StakeRewardPoolLiability{AllocatedAmount: 100, ClaimedAmount: 40}},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			queries := 0
+			db := sql.OpenDB(preparedBlockConnector{query: func(query string, args []driver.NamedValue) (driver.Rows, error) {
+				queries++
+				// Check the SQL contract: all reward types, including early supporters, are included.
+				if strings.Contains(strings.ToLower(query), "reward_type") {
+					return nil, errors.New("pool totals must not filter out reward types")
+				}
+				if len(args) != 1 || args[0].Value != stakeMempoolClaimOp {
+					return nil, errors.New("pool query must only filter valid mempool claim operations")
+				}
+				return &rewardPoolRows{allocatedRewardRows{values: []driver.Value{
+					int64(tc.want.AllocatedAmount), int64(tc.want.ClaimedAmount), int64(tc.want.PendingClaimedAmount),
+				}}}, nil
+			}})
+			defer db.Close()
+			StakeDB = db
+			liability, err := GetStakeRewardPoolLiability(context.Background())
+			if err != nil {
+				t.Fatal(err)
+			}
+			if queries != 1 {
+				t.Fatalf("pool components must use one snapshot query, got %d queries", queries)
+			}
+			if liability != tc.want {
+				t.Fatalf("liability = %+v, want %+v", liability, tc.want)
+			}
+		})
+	}
+}
 
 func (*allocatedRewardRows) Columns() []string {
 	return []string{"height", "block_reward_amount", "release_percent"}

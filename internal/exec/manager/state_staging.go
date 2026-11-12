@@ -109,8 +109,8 @@ func (m *Manager) flushBalanceChanges(finalizer func(redis.Pipeliner)) error {
 	}
 
 	if _, err := pipe.Exec(m.ctx); err != nil {
-		// Drop staged in-memory mutations on flush failure to avoid duplicate
-		// accumulation after retry; caller will re-run block consumption.
+		// Discard in-memory staging only; external writes may already have taken effect.
+		// The caller must stop for manual recovery rather than replay the block.
 		m.slowState = newSlowWriteState()
 		return fmt.Errorf("flush stake pending writes failed: %w", err)
 	}

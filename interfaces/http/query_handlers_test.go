@@ -3,8 +3,57 @@ package api
 import (
 	"encoding/json"
 	"math"
+	"strconv"
+	"strings"
+	"sync"
 	"testing"
+	"time"
+
+	"stake_indexer/lib/midware"
 )
+
+func TestConcurrentMetricsRegistrationAndScraping(t *testing.T) {
+	metricType := t.Name() + strconv.FormatInt(time.Now().UnixNano(), 10)
+	const workers, requests = 32, 100
+	start, stop, scraped := make(chan struct{}), make(chan struct{}), make(chan struct{})
+	go func() {
+		defer close(scraped)
+		<-start
+		for {
+			midware.ServiceMetrics.Dump("-", "-", "-")
+			select {
+			case <-stop:
+				return
+			default:
+			}
+		}
+	}()
+	var wg sync.WaitGroup
+	for i := 0; i < workers; i++ {
+		wg.Add(1)
+		go func() {
+			defer wg.Done()
+			<-start
+			for j := 0; j < requests; j++ {
+				midware.ServiceMetrics.Inc("counter", metricType)
+				midware.ServiceMetrics.Observe("requests", metricType, time.Millisecond)
+			}
+		}()
+	}
+	close(start)
+	wg.Wait()
+	close(stop)
+	<-scraped
+	dump := midware.ServiceMetrics.Dump("total", metricType, "past")
+	for _, prefix := range []string{
+		`counter_total{name="counter",type="` + metricType + `",stage="past"}`,
+		`queries_total{name="requests",type="` + metricType + `",stage="past"}`,
+	} {
+		if strings.Count(dump, prefix) != 1 || !strings.Contains(dump, prefix+" "+strconv.Itoa(workers*requests)+"\n") {
+			t.Fatalf("expected one metric with all %d updates for %s; dump=%s", workers*requests, prefix, dump)
+		}
+	}
+}
 
 func TestCalculateClaimableRewardAmount(t *testing.T) {
 	tests := []struct {

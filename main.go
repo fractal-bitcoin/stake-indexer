@@ -83,10 +83,8 @@ func bootstrap() error {
 	} else {
 		logger.Log.Info("early supporter reward allocations synced", zap.Int("count", count))
 	}
-	if conf.StakeRewardCfg.EnableMempoolIndexing {
-		if err := idxbootstrap.ResetMempoolSnapshotOnStartup(context.Background()); err != nil {
-			return fmt.Errorf("reset mempool snapshot on startup failed: %w", err)
-		}
+	if err := idxbootstrap.ResetMempoolSnapshotOnStartup(context.Background()); err != nil {
+		return fmt.Errorf("reset mempool snapshot on startup failed: %w", err)
 	}
 	if err := idxbootstrap.CleanupLegacyIndexerArtifactsOnStartup(context.Background()); err != nil {
 		return fmt.Errorf("cleanup legacy indexer artifacts on startup failed: %w", err)

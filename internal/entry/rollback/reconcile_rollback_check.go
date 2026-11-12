@@ -32,7 +32,9 @@ func ResetIndexerArtifactStage() {
 	stagedIndexerBlocks = stagedIndexerBlocks[:0]
 }
 
-func PersistIndexerBlockArtifacts(block *model.Block) error {
+// StageIndexerBlockArtifacts retains block artifacts in memory; the manager's
+// FlushIndexerBlockArtifacts persists them in the prepared-block transaction.
+func StageIndexerBlockArtifacts(block *model.Block) error {
 	if block == nil {
 		return nil
 	}

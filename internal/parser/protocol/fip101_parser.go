@@ -140,6 +140,7 @@ func populateInscriptionEvent(event *pgdb.FIP101InscriptionEvent, payload *OpRet
 	case TagPledgedReward:
 		out, ok := firstSpendableOutputFromSnapshot(tx)
 		if ok {
+			// Raw claim events identify the recipient; accounting may attribute an indexer claim to its owner.
 			event.UserAddress = strings.TrimSpace(out.AddressKey)
 			event.Amount = out.Satoshi
 		}
@@ -639,6 +640,9 @@ func validateRewardAddressAndNetwork(rewardAddr string) error {
 	addr, err := btcutil.DecodeAddress(rewardAddr, &chaincfg.MainNetParams)
 	if err != nil {
 		return fmt.Errorf("invalid reward addr format")
+	}
+	if !addr.IsForNet(&chaincfg.MainNetParams) {
+		return fmt.Errorf("invalid reward addr network")
 	}
 	script, err := txscript.PayToAddrScript(addr)
 	if err != nil {

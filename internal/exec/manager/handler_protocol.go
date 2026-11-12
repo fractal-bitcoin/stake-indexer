@@ -153,6 +153,7 @@ func (m *Manager) buildStakeClaimedReward(txHeight uint32, tx *protocolparser.Tx
 			return nil, err
 		}
 		if indexerUserAddress != "" {
+			// Attribute the claim to its owner; the raw inscription event retains the recipient.
 			userAddress = indexerUserAddress
 		}
 	}

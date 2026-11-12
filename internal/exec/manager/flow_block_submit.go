@@ -16,7 +16,7 @@ import (
 
 var ctx = context.Background()
 
-// ParseBlockParallel parses tx and prepares UTXO maps.
+// ParseBlockParallel prepares per-block UTXO maps from parsed transactions.
 func ParseBlockParallel(block *model.Block) {
 	for txIdx, tx := range block.Txs {
 		isCoinbase := txIdx == 0
@@ -38,13 +38,13 @@ func ParseBlockSerialStart(m *Manager, block *model.Block) {
 
 func ParseBlockSerialFinalize(m *Manager, block *model.Block) {
 	m.updateStakeUtxoInMap(block.ParseData)
-	if err := rollbackpkg.PersistIndexerBlockArtifacts(block); err != nil {
-		logger.Log.Error("persist indexer block artifacts failed", zap.Error(err), zap.Uint32("height", block.Height))
+	if err := rollbackpkg.StageIndexerBlockArtifacts(block); err != nil {
+		logger.Log.Error("stage indexer block artifacts failed", zap.Error(err), zap.Uint32("height", block.Height))
 		panic(err)
 	}
 }
 
-// ParseBlockParallelEnd runs final block/tx related writes.
+// ParseBlockParallelEnd releases parsed block data after serial finalization.
 func ParseBlockParallelEnd(block *model.Block) {
 	block.Txs = nil
 	block.ParseData = nil

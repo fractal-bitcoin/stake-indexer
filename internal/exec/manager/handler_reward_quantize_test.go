@@ -40,6 +40,100 @@ func (c ratioHistoryConn) QueryContext(_ context.Context, query string, args []d
 
 type ratioHistoryRows struct{ values []driver.Value }
 
+type snapshotBindingRows struct{ done bool }
+
+func (*snapshotBindingRows) Columns() []string {
+	return []string{"user_address", "indexer_id", "address_type", "stake_address", "height", "txid", "tx_idx"}
+}
+func (*snapshotBindingRows) Close() error { return nil }
+func (r *snapshotBindingRows) Next(dest []driver.Value) error {
+	if r.done {
+		return io.EOF
+	}
+	r.done = true
+	copy(dest, []driver.Value{"user", "12:3", "8", "stake", int64(100), "binding-tx", int64(0)})
+	return nil
+}
+
+type snapshotBalanceClient struct {
+	redis.UniversalClient
+	pipe *snapshotBalancePipe
+}
+
+func (c snapshotBalanceClient) Pipeline() redis.Pipeliner { return c.pipe }
+
+type snapshotBalancePipe struct {
+	redis.Pipeliner
+	key, value string
+	err        error
+}
+
+func (p *snapshotBalancePipe) Get(_ context.Context, key string) *redis.StringCmd {
+	if key != p.key {
+		return redis.NewStringResult("", fmt.Errorf("unexpected snapshot key: %s", key))
+	}
+	return redis.NewStringResult(p.value, p.err)
+}
+func (p *snapshotBalancePipe) Exec(context.Context) ([]redis.Cmder, error) { return nil, p.err }
+func (*snapshotBalancePipe) Close() error                                  { return nil }
+
+func TestLoadSnapshotBalancesRejectsInvalidStoredValues(t *testing.T) {
+	oldDB, oldRedis := pgdb.StakeDB, rdb.RdbBalanceClient
+	t.Cleanup(func() { pgdb.StakeDB, rdb.RdbBalanceClient = oldDB, oldRedis })
+	db := sql.OpenDB(ratioHistoryConnector{query: func(string, []driver.NamedValue) (driver.Rows, error) {
+		return &snapshotBindingRows{}, nil
+	}})
+	defer db.Close()
+	pgdb.StakeDB = db
+	for _, pending := range []bool{false, true} {
+		for _, tc := range []struct {
+			name, value string
+			readErr     error
+			want        uint64
+			wantErr     bool
+		}{
+			{name: "missing", readErr: redis.Nil},
+			{name: "zero", value: "0"},
+			{name: "positive", value: "25", want: 25},
+			{name: "empty", wantErr: true},
+			{name: "negative", value: "-1", wantErr: true},
+			{name: "non-number", value: "abc", wantErr: true},
+			{name: "overflow", value: "18446744073709551616", wantErr: true},
+		} {
+			t.Run(fmt.Sprintf("pending=%v/%s", pending, tc.name), func(t *testing.T) {
+				key := constant.GetSnapshotBalanceKey("stake")
+				if pending {
+					key = constant.GetPendingSnapshotBalanceKey("stake")
+				}
+				pipe := &snapshotBalancePipe{key: key, value: tc.value, err: tc.readErr}
+				rdb.RdbBalanceClient = snapshotBalanceClient{pipe: pipe}
+				m := newManagerWithMode(conf.DefaultConfig(), pending)
+				err := m.LoadStakeBindingsToHeight(100, true)
+				if (err != nil) != tc.wantErr {
+					t.Fatalf("load error=%v, want error=%v", err, tc.wantErr)
+				}
+				if tc.wantErr {
+					if m.stakeBindingsLoadedHeight != 0 || len(m.indexerToAddrStakeAmount) != 0 {
+						t.Fatal("invalid snapshot must not publish a loaded height or stake amount")
+					}
+					// A retry at the same height must re-read the corrected snapshot.
+					pipe.value, pipe.err = "25", nil
+					if err := m.LoadStakeBindingsToHeight(100, true); err != nil {
+						t.Fatal(err)
+					}
+					if got := m.indexerToAddrStakeAmount["12:3"]["user"]; got != 25 {
+						t.Fatalf("reloaded balance=%d, want 25", got)
+					}
+					return
+				}
+				if got := m.indexerToAddrStakeAmount["12:3"]["user"]; got != tc.want || m.stakeBindingsLoadedHeight != 100 {
+					t.Fatalf("balance=%d, loaded height=%d; want %d at height 100", got, m.stakeBindingsLoadedHeight, tc.want)
+				}
+			})
+		}
+	}
+}
+
 func (*ratioHistoryRows) Columns() []string { return []string{"index_ratio"} }
 func (*ratioHistoryRows) Close() error      { return nil }
 func (r *ratioHistoryRows) Next(dest []driver.Value) error {

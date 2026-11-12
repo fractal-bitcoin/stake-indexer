@@ -41,7 +41,7 @@ func TestFinishParsedBatchRequiresWholeRange(t *testing.T) {
 		t.Run(tc.name, func(t *testing.T) {
 			rollbackpkg.ResetIndexerArtifactStage()
 			for _, height := range tc.staged {
-				if err := rollbackpkg.PersistIndexerBlockArtifacts(&model.Block{Height: height, Txs: []*model.Tx{{}}}); err != nil {
+				if err := rollbackpkg.StageIndexerBlockArtifacts(&model.Block{Height: height, Txs: []*model.Tx{{}}}); err != nil {
 					t.Fatal(err)
 				}
 			}

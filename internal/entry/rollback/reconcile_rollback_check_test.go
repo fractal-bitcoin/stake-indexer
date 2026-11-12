@@ -386,7 +386,7 @@ func TestRollbackStopsBeforeMutationsWhenConsumerOverlaps(t *testing.T) {
 	}
 }
 
-func TestPersistIndexerBlockArtifactsUndoRestoresOnlyPreexistingOutputs(t *testing.T) {
+func TestStageIndexerBlockArtifactsUndoRestoresOnlyPreexistingOutputs(t *testing.T) {
 	previousStage := stagedIndexerBlocks
 	stagedIndexerBlocks = nil
 	t.Cleanup(func() { stagedIndexerBlocks = previousStage })
@@ -411,7 +411,7 @@ func TestPersistIndexerBlockArtifactsUndoRestoresOnlyPreexistingOutputs(t *testi
 			},
 		},
 	}
-	if err := PersistIndexerBlockArtifacts(block); err != nil {
+	if err := StageIndexerBlockArtifacts(block); err != nil {
 		t.Fatal(err)
 	}
 	staged, err := BuildStagedBlockMapForRange(height, height)

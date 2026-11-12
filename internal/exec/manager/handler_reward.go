@@ -212,7 +212,6 @@ func (m *Manager) handleBlockReward(block *protocolparser.BlockSnapshot) error {
 			zap.Uint64("address_reward_pool", addressRewardPool),
 		)
 
-		m.stageHIncrByFloat(m.getIndexerInfoKey(indexerID), m.indexerRewardTotalField(), float64(firstLayerReward))
 		m.stageHIncrByFloat(m.getIndexerInfoKey(indexerID), m.indexerSelfRewardTotalField(), float64(indexerReward))
 		if indexerReward > 0 {
 			userAddress, err := m.getIndexerUserAddress(indexerID)
@@ -280,6 +279,10 @@ func (m *Manager) handleBlockReward(block *protocolparser.BlockSnapshot) error {
 	}
 
 	if len(allocatedRewards) > 0 {
+		// Both modes count actual reward rows, excluding undistributed rounding remainders.
+		for _, item := range allocatedRewards {
+			m.stageHIncrByFloat(m.getIndexerInfoKey(item.IndexerID), m.indexerRewardTotalField(), float64(item.AllocateAmount))
+		}
 		if m.pendingRewardMode {
 			existingPendingItems, err := pgdb.ListStakePendingRewardsByHeight(m.ctx, block.Height)
 			if err != nil {
@@ -533,21 +536,6 @@ func (m *Manager) getIndexerSnapshotRatio(height uint32, indexerID string) (floa
 	}
 
 	return m.getIndexerRatioAtHeight(height, indexerID)
-}
-
-func (m *Manager) getIndexerRewardAddress(indexerID string) (string, error) {
-	if indexerID == "" {
-		return "", nil
-	}
-
-	reg, err := pgdb.GetStakeIndexerRegisterByID(m.ctx, indexerID)
-	if err != nil {
-		return "", fmt.Errorf("load indexer reward address from pg failed: %w", err)
-	}
-	if reg == nil {
-		return "", nil
-	}
-	return strings.TrimSpace(reg.RewardAddress), nil
 }
 
 func (m *Manager) getIndexerUserAddress(indexerID string) (string, error) {

@@ -19,7 +19,7 @@ At startup, the service:
 4. initializes the external state API client
 5. initializes PostgreSQL and creates required schema objects
 6. initializes Redis clients
-7. resets mempool snapshot state
+7. resets PostgreSQL and Redis mempool snapshot state regardless of `enable_mempool_indexing`; reset failures abort startup
 8. initializes cached status state
 9. starts the HTTP server
 10. starts block sync and reward sync loops

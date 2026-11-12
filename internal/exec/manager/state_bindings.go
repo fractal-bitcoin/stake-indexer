@@ -1,6 +1,7 @@
 package indexer
 
 import (
+	"fmt"
 	"strconv"
 
 	"stake_indexer/constant"
@@ -38,8 +39,6 @@ func (m *Manager) LoadStakeBindingsToHeight(height uint32, withBalance bool) err
 		return err
 	}
 
-	m.stakeBindingsLoadedHeight = height
-
 	for _, item := range items {
 		m.cacheStakeBinding(item.UserAddress, item.IndexerID, item.AddressType, item.StakeAddress)
 	}
@@ -71,7 +70,13 @@ func (m *Manager) LoadStakeBindingsToHeight(height uint32, withBalance bool) err
 			if !ok {
 				continue
 			}
-			iBalance, _ := strconv.ParseUint(balance, 10, 64)
+			var iBalance uint64
+			if err != redis.Nil {
+				iBalance, err = strconv.ParseUint(balance, 10, 64)
+				if err != nil {
+					return fmt.Errorf("parse snapshot balance for %s failed: %w", stakeAddress, err)
+				}
+			}
 			if _, ok := m.indexerToAddrStakeAmount[stakeAddrInfo.IndexerID]; !ok {
 				m.indexerToAddrStakeAmount[stakeAddrInfo.IndexerID] = make(map[string]uint64)
 			}
@@ -79,10 +84,11 @@ func (m *Manager) LoadStakeBindingsToHeight(height uint32, withBalance bool) err
 		}
 	}
 
+	m.stakeBindingsLoadedHeight = height
 	return nil
 }
 
-// StageStakeBalanceDeltas applies per-block address balance deltas to stake zset scores.
+// StageStakeBalanceDeltas applies per-block address balance deltas to in-memory stake amounts.
 // The stake amount is purely the stake address balance snapshot, and is updated by balance deltas,
 // not by parsing stake tx semantics.
 func (m *Manager) StageStakeBalanceDeltas(addressDeltas map[string]int64) {

@@ -5,7 +5,45 @@ import (
 	"testing"
 
 	"stake_indexer/model"
+
+	"github.com/btcsuite/btcd/btcutil"
+	"github.com/btcsuite/btcd/chaincfg"
 )
+
+func TestRegisterRewardAddressRequiresMainnet(t *testing.T) {
+	for _, params := range []*chaincfg.Params{&chaincfg.MainNetParams, &chaincfg.TestNet3Params, &chaincfg.RegressionNetParams} {
+		for _, addressType := range []string{"p2wpkh", "p2wsh", "p2tr", "p2pkh", "p2sh"} {
+			t.Run(params.Name+"/"+addressType, func(t *testing.T) {
+				var addr btcutil.Address
+				var err error
+				switch addressType {
+				case "p2wpkh":
+					addr, err = btcutil.NewAddressWitnessPubKeyHash(make([]byte, 20), params)
+				case "p2wsh":
+					addr, err = btcutil.NewAddressWitnessScriptHash(make([]byte, 32), params)
+				case "p2tr":
+					addr, err = btcutil.NewAddressTaproot(make([]byte, 32), params)
+				case "p2pkh":
+					addr, err = btcutil.NewAddressPubKeyHash(make([]byte, 20), params)
+				case "p2sh":
+					addr, err = btcutil.NewAddressScriptHash([]byte{0x51}, params)
+				}
+				if err != nil {
+					t.Fatal(err)
+				}
+				address := addr.EncodeAddress()
+				wantValid := params == &chaincfg.MainNetParams
+				for _, candidate := range []string{address, address[:len(address)-1] + "!"} {
+					csv := "fip101,1,register_indexer,1000," + candidate + ",test-indexer"
+					_, _, err := ParseFIP101PayloadFromCSV([]byte(csv), make([]byte, 32), "actor", "2")
+					if gotValid := err == nil; gotValid != (wantValid && candidate == address) {
+						t.Fatalf("address %q accepted=%v, error=%v", candidate, gotValid, err)
+					}
+				}
+			})
+		}
+	}
+}
 
 func TestParseFIP101PayloadFromCSV_NewProtocolOpNames(t *testing.T) {
 	actorPubKey := make([]byte, 32)

@@ -70,7 +70,7 @@ Returns a high-level service and indexing status summary.
 Notes:
 
 - `total_staked` may include applied mempool deltas when cached status is available.
-- `latest_allocated_reward_amount` uses the latest persisted `sync_blocks.coinbase_reward`.
+- `latest_allocated_reward_amount` is calculated from the latest persisted allocation's `block_reward_amount` and `release_percent`, using the rounding rule for its height.
 
 ### `GET /indexers`
 
@@ -278,7 +278,7 @@ Notes:
 
 ### `GET /users/:address/reward-summary`
 
-Returns the reward balance used to decide whether a payout may be signed. The path address is treated as the reward recipient: ordinary staking rewards are matched directly by address, while indexer rewards are matched through indexers whose immutable `reward_address` equals the path address.
+Returns the reward balance used to decide whether a payout may be signed. Ordinary staking rewards are matched directly by address, while ordinary indexer rewards are matched through indexers whose immutable `reward_address` equals the path address. Early-supporter rewards use the address recorded in the static allocation's `user_address`, independently of a later indexer registration's `reward_address`.
 
 #### Path Parameters
 
@@ -298,25 +298,25 @@ Returns the reward balance used to decide whether a payout may be signed. The pa
 - `allocated_indexer_reward`: persisted allocations for indexers bound to the address as `reward_address`
 - `allocated_early_supporter_reward`: static early-supporter allocations, including its stake and indexer components
 - `allocated_early_supporter_stake_reward`: early-supporter allocations for the address
-- `allocated_early_supporter_indexer_reward`: early-supporter allocations for indexers bound to the address as `reward_address`
+- `allocated_early_supporter_indexer_reward`: static early-supporter indexer allocations whose `user_address` equals the path address
 - `claimed_amount`: total amount from confirmed claim transactions, including early-supporter claims
 - `claimed_stake_reward`: confirmed rewards claimed for staking
 - `claimed_indexer_reward`: confirmed rewards claimed by indexers bound to the address as `reward_address`
 - `claimed_early_supporter_reward`: confirmed early-supporter claims, including its stake and indexer components
 - `claimed_early_supporter_stake_reward`: confirmed early-supporter claims for the address
-- `claimed_early_supporter_indexer_reward`: confirmed early-supporter claims for indexers bound to the address as `reward_address`
+- `claimed_early_supporter_indexer_reward`: confirmed early-supporter indexer claims matched through the indexer ID and the static allocation's `user_address`
 - `pending_claimed_amount`: total amount from valid unconfirmed claim transactions
 - `pending_claimed_stake_reward`: valid unconfirmed staking claims
 - `pending_claimed_indexer_reward`: valid unconfirmed claims for indexers bound to the address as `reward_address`
 - `pending_claimed_early_supporter_reward`: valid unconfirmed early-supporter claims
 - `pending_claimed_early_supporter_stake_reward`: valid unconfirmed early-supporter claims for the address
-- `pending_claimed_early_supporter_indexer_reward`: valid unconfirmed early-supporter claims for indexers bound to the address as `reward_address`
+- `pending_claimed_early_supporter_indexer_reward`: valid unconfirmed early-supporter indexer claims matched through the indexer ID and the static allocation's `user_address`
 - `claimable_amount`: `max(allocated_amount - claimed_amount - pending_claimed_amount, 0)`
 - `claimable_stake_reward`: claimable amount from ordinary staking rewards
 - `claimable_indexer_reward`: claimable amount from indexer rewards
 - `claimable_early_supporter_reward`: claimable amount from static early-supporter allocations
 - `claimable_early_supporter_stake_reward`: claimable early-supporter amount for the address
-- `claimable_early_supporter_indexer_reward`: claimable early-supporter amount for indexers bound to the address as `reward_address`
+- `claimable_early_supporter_indexer_reward`: claimable early-supporter indexer amount for the static allocation address
 - `requested_amount`: the validated `amount` query parameter, or `0` when omitted
 - `can_claim`: when `amount` is supplied, whether it is no greater than `claimable_amount`; otherwise whether any amount is claimable
 
@@ -325,6 +325,8 @@ The endpoint includes valid mempool claims in the deduction so a payout already 
 ### `GET /reward-pool/status`
 
 Returns reward-pool accounting data.
+
+All three totals include ordinary staking/indexer rewards and early-supporter staking/indexer rewards.
 
 `data` contains:
 
@@ -405,6 +407,7 @@ Notes:
 
 - This endpoint reads from `stake_mempool_events`.
 - Only rows with `biz_invalid_flags = 0` are returned.
+- For claim events, `user_address` follows the claimed-reward accounting record: when the payload's indexer ID resolves to an owner, it is that owner; otherwise it is the recipient output address. Raw inscription claim events use the recipient output address. Match these records by `txid`, not by assuming their `user_address` values are identical.
 
 ## Pending Semantics
 
