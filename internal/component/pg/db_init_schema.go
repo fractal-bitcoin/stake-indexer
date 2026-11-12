@@ -292,5 +292,19 @@ CREATE INDEX IF NOT EXISTS idx_fip101_inscription_events_reward_address ON fip10
 	if _, err := StakeDB.Exec(ddl); err != nil {
 		return fmt.Errorf("init stake schema failed: %w", err)
 	}
+
+	// Concurrent index builds must run separately, outside the schema DDL's
+	// implicit transaction, so existing reward allocations remain writable.
+	concurrentIndexes := []string{
+		`CREATE INDEX CONCURRENTLY IF NOT EXISTS idx_stake_allocated_rewards_user_type_amount
+ON public.stake_allocated_rewards (user_address, reward_type) INCLUDE (allocate_amount)`,
+		`CREATE INDEX CONCURRENTLY IF NOT EXISTS idx_stake_allocated_rewards_indexer_type_amount
+ON public.stake_allocated_rewards (indexer_id, reward_type) INCLUDE (allocate_amount)`,
+	}
+	for _, indexDDL := range concurrentIndexes {
+		if _, err := StakeDB.Exec(indexDDL); err != nil {
+			return fmt.Errorf("init stake reward covering index failed: %w", err)
+		}
+	}
 	return nil
 }
