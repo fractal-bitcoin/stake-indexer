@@ -7,13 +7,31 @@ import (
 	"stake_indexer/constant"
 	"stake_indexer/internal/component/pg"
 	rdb "stake_indexer/internal/component/redis"
+	"sync"
 
 	redis "github.com/go-redis/redis/v8"
 )
 
 var ErrRewardConsumptionIncomplete = errors.New("reward consumption requires manual recovery")
 
+// RewardStateMu excludes rollback while either snapshot consumer reads and
+// persists a block. Consumers share the read lock; rollback holds it exclusively.
+var RewardStateMu sync.RWMutex
+
 const rewardConsumptionMarkerPrefix = "si:reward:in_progress:"
+
+// Called under RewardStateMu so a failed rollback cannot release a consumer
+// onto partially reverted state while the indexer is about to exit.
+func ensureNoRewardRollback() error {
+	marker, err := rdb.RdbBalanceClient.Get(ctx, constant.REDIS_INDEXER_ROLLBACK_MARKER_KEY).Result()
+	if err == redis.Nil {
+		return nil
+	}
+	if err != nil {
+		return fmt.Errorf("%w: read rollback marker failed: %w", ErrRewardConsumptionIncomplete, err)
+	}
+	return fmt.Errorf("%w: unfinished rollback %s", ErrRewardConsumptionIncomplete, marker)
+}
 
 func EnsureNoIncompleteRewardConsumption(checkCtx context.Context) error {
 	if rdb.RdbBalanceClient == nil {

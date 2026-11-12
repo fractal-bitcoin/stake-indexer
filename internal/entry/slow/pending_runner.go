@@ -150,6 +150,11 @@ func GetPendingConsumerHeight() (uint32, bool, error) {
 }
 
 func consumePendingRewardSnapshotBlock(height uint32) (ok bool, err error) {
+	RewardStateMu.RLock()
+	defer RewardStateMu.RUnlock()
+	if err := ensureNoRewardRollback(); err != nil {
+		return false, err
+	}
 	persistenceStarted := false
 	defer func() {
 		if err != nil {

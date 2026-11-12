@@ -8,6 +8,8 @@ import (
 	"errors"
 	"fmt"
 	"io"
+	"stake_indexer/conf"
+	"stake_indexer/constant"
 	pgdb "stake_indexer/internal/component/pg"
 	rdb "stake_indexer/internal/component/redis"
 	"strings"
@@ -21,7 +23,10 @@ import (
 
 type rollbackFailureConnector struct {
 	driver.Connector
-	bindingsError bool
+	bindingsError      bool
+	commissionStates   [][]driver.Value
+	commissionQueryErr error
+	commissionArgs     []driver.NamedValue
 }
 
 func (*rollbackFailureConnector) Driver() driver.Driver { return nil }
@@ -35,8 +40,13 @@ type rollbackFailureConn struct {
 }
 
 func (*rollbackFailureConn) Close() error { return nil }
-func (c *rollbackFailureConn) QueryContext(_ context.Context, query string, _ []driver.NamedValue) (driver.Rows, error) {
+func (c *rollbackFailureConn) QueryContext(_ context.Context, query string, args []driver.NamedValue) (driver.Rows, error) {
 	switch {
+	case strings.Contains(query, "COALESCE(active.index_ratio"):
+		c.fixture.commissionArgs = args
+		return &rollbackCommissionRows{rows: c.fixture.commissionStates}, c.fixture.commissionQueryErr
+	case strings.Contains(query, "FROM stake_indexer_registers"):
+		return &rollbackFailureRows{columns: []string{"indexer_id", "name", "reward_address", "user_address", "index_ratio", "last_update_height", "txid", "height", "tx_idx"}}, nil
 	case strings.Contains(query, "FROM sync_blocks"):
 		return &rollbackFailureRows{columns: []string{"height"}, values: []driver.Value{int64(101)}}, nil
 	case strings.Contains(query, "FROM stake_bindings"):
@@ -69,12 +79,13 @@ func (r *rollbackFailureRows) Next(dest []driver.Value) error {
 
 type rollbackFailureRedis struct {
 	redis.UniversalClient
-	balance    int64
-	executions int
-	marker     string
-	startError bool
-	readErr    error
-	deleteErr  error
+	balance         int64
+	executions      int
+	marker          string
+	startError      bool
+	readErr         error
+	deleteErr       error
+	consumerHeights map[string]string
 }
 
 func (c *rollbackFailureRedis) Get(context.Context, string) *redis.StringCmd {
@@ -107,7 +118,13 @@ func (c *rollbackFailureRedis) Del(context.Context, ...string) *redis.IntCmd {
 	return redis.NewIntResult(1, nil)
 }
 
-func (*rollbackFailureRedis) HGet(context.Context, string, string) *redis.StringCmd {
+func (c *rollbackFailureRedis) HGet(_ context.Context, _ string, field string) *redis.StringCmd {
+	if field == constant.TASK_SNAPSHOT_CONSUMER_HEIGHT || field == constant.TASK_PENDING_CONSUMER_HEIGHT {
+		if height, ok := c.consumerHeights[field]; ok {
+			return redis.NewStringResult(height, nil)
+		}
+		return redis.NewStringResult("", redis.Nil)
+	}
 	return redis.NewStringResult("101", nil)
 }
 func (c *rollbackFailureRedis) Pipeline() redis.Pipeliner {
@@ -205,6 +222,167 @@ func TestRollbackRedisMarkerLifecycle(t *testing.T) {
 	client.readErr = errors.New("Redis unavailable")
 	if err := EnsureNoIncompleteRollback(ctx); !errors.Is(err, client.readErr) {
 		t.Fatal("marker read failure must block startup")
+	}
+}
+
+type rollbackCommissionRows struct{ rows [][]driver.Value }
+
+func (*rollbackCommissionRows) Columns() []string {
+	return []string{"indexer_id", "index_ratio", "last_update_height", "delayed_ratio", "delayed_height"}
+}
+func (*rollbackCommissionRows) Close() error { return nil }
+func (r *rollbackCommissionRows) Next(dest []driver.Value) error {
+	if len(r.rows) == 0 {
+		return io.EOF
+	}
+	copy(dest, r.rows[0])
+	r.rows = r.rows[1:]
+	return nil
+}
+
+type commissionRedis struct {
+	redis.UniversalClient
+	hashes     map[string]map[string]string
+	execErr    error
+	executions int
+}
+
+func (c *commissionRedis) Pipeline() redis.Pipeliner { return &commissionPipe{client: c} }
+
+type commissionPipe struct {
+	redis.Pipeliner
+	client   *commissionRedis
+	commands [][]interface{}
+}
+
+func (p *commissionPipe) Del(_ context.Context, keys ...string) *redis.IntCmd {
+	args := []interface{}{"del"}
+	for _, key := range keys {
+		args = append(args, key)
+	}
+	p.commands = append(p.commands, args)
+	return redis.NewIntResult(1, nil)
+}
+func (p *commissionPipe) HDel(_ context.Context, key string, fields ...string) *redis.IntCmd {
+	args := []interface{}{"hdel", key}
+	for _, field := range fields {
+		args = append(args, field)
+	}
+	p.commands = append(p.commands, args)
+	return redis.NewIntResult(1, nil)
+}
+func (p *commissionPipe) HSet(_ context.Context, key string, values ...interface{}) *redis.IntCmd {
+	args := []interface{}{"hset", key}
+	if len(values) == 1 {
+		for field, value := range values[0].(map[string]interface{}) {
+			args = append(args, field, value)
+		}
+	} else {
+		args = append(args, values...)
+	}
+	p.commands = append(p.commands, args)
+	return redis.NewIntResult(1, nil)
+}
+func (p *commissionPipe) Exec(context.Context) ([]redis.Cmder, error) {
+	p.client.executions++
+	for _, args := range p.commands {
+		key := args[1].(string)
+		switch args[0] {
+		case "del":
+			delete(p.client.hashes, key)
+		case "hdel":
+			for _, field := range args[2:] {
+				delete(p.client.hashes[key], field.(string))
+			}
+		case "hset":
+			if p.client.hashes[key] == nil {
+				p.client.hashes[key] = make(map[string]string)
+			}
+			for i := 2; i < len(args); i += 2 {
+				p.client.hashes[key][args[i].(string)] = fmt.Sprint(args[i+1])
+			}
+		}
+	}
+	return nil, p.client.execErr
+}
+func (*commissionPipe) Close() error { return nil }
+
+func TestRollbackRebuildsCommissionState(t *testing.T) {
+	oldDB, oldRedis, oldConfig := pgdb.StakeDB, rdb.RdbBalanceClient, conf.StakeRewardCfg
+	t.Cleanup(func() { pgdb.StakeDB, rdb.RdbBalanceClient, conf.StakeRewardCfg = oldDB, oldRedis, oldConfig })
+	conf.StakeRewardCfg.CommissionActivationBlocks = 100
+	fixture := &rollbackFailureConnector{commissionStates: [][]driver.Value{
+		{"registered", float64(.05), int64(100), nil, nil},
+		{"active", float64(.07), int64(500), float64(.07), int64(500)},
+		{"pending", float64(.07), int64(950), float64(.09), int64(950)},
+	}}
+	pgdb.StakeDB = sql.OpenDB(fixture)
+	defer pgdb.StakeDB.Close()
+	client := &commissionRedis{hashes: map[string]map[string]string{
+		constant.REDIS_STAKE_INDEXER_DELAYED_COMMISSION_KEY:     {"removed": "0.15|1001|1101", "registered": "0.15|1001|1101"},
+		constant.REDIS_STAKE_INDEXER_RATIO_SNAPSHOT_KEY:         {"pending": "0.03"},
+		constant.REDIS_STAKE_PENDING_INDEXER_RATIO_SNAPSHOT_KEY: {"pending": "0.04"},
+	}}
+	rdb.RdbBalanceClient = client
+	var previous []pgdb.StakeIndexerRegister
+	for _, id := range []string{"registered", "active", "pending", "removed"} {
+		previous = append(previous, pgdb.StakeIndexerRegister{IndexerID: id})
+		client.hashes[constant.GetIndexerInfoKey(id)] = map[string]string{"index_ratio": "0.15", "last_update_height": "1001", "reward_total": "123"}
+	}
+	if err := rebuildIndexerCommissionState(1000, previous); err != nil {
+		t.Fatal(err)
+	}
+	for id, expected := range map[string][3]string{
+		"registered": {"0.05000000", "100", ""},
+		"active":     {"0.07000000", "500", "0.07000000|500|600"},
+		"pending":    {"0.07000000", "950", "0.09000000|950|1050"},
+		"removed":    {"", "", ""},
+	} {
+		info := client.hashes[constant.GetIndexerInfoKey(id)]
+		if info["index_ratio"] != expected[0] || info["last_update_height"] != expected[1] || client.hashes[constant.REDIS_STAKE_INDEXER_DELAYED_COMMISSION_KEY][id] != expected[2] {
+			t.Fatalf("incorrect restored commission %s: info=%v delayed=%v", id, info, client.hashes[constant.REDIS_STAKE_INDEXER_DELAYED_COMMISSION_KEY])
+		}
+		if info["reward_total"] != "123" {
+			t.Fatal("commission rebuild changed reward counters")
+		}
+	}
+	if client.hashes[constant.REDIS_STAKE_INDEXER_RATIO_SNAPSHOT_KEY]["pending"] != "0.03" || client.hashes[constant.REDIS_STAKE_PENDING_INDEXER_RATIO_SNAPSHOT_KEY]["pending"] != "0.04" {
+		t.Fatal("rollback overwrote independent consumer snapshots")
+	}
+	if len(fixture.commissionArgs) != 3 || fixture.commissionArgs[0].Value != int64(1000) || fixture.commissionArgs[1].Value != int64(900) {
+		t.Fatalf("incorrect history cutoff: %v", fixture.commissionArgs)
+	}
+	fixture.commissionQueryErr = errors.New("history unavailable")
+	if err := rebuildIndexerCommissionState(1000, previous); !errors.Is(err, fixture.commissionQueryErr) {
+		t.Fatalf("ignored query failure: %v", err)
+	}
+	if client.executions != 1 {
+		t.Fatal("failed history query mutated Redis")
+	}
+	fixture.commissionQueryErr = nil
+	client.execErr = errors.New("lost Redis write response")
+	if err := rebuildIndexerCommissionState(1000, previous); !errors.Is(err, client.execErr) {
+		t.Fatalf("ignored partial write failure: %v", err)
+	}
+}
+
+func TestRollbackStopsBeforeMutationsWhenConsumerOverlaps(t *testing.T) {
+	oldDB, oldBalance, oldUtxo := pgdb.StakeDB, rdb.RdbBalanceClient, rdb.RdbUtxoClient
+	t.Cleanup(func() { pgdb.StakeDB, rdb.RdbBalanceClient, rdb.RdbUtxoClient = oldDB, oldBalance, oldUtxo })
+	pgdb.StakeDB = sql.OpenDB(&rollbackFailureConnector{})
+	defer pgdb.StakeDB.Close()
+	for _, field := range []string{constant.TASK_SNAPSHOT_CONSUMER_HEIGHT, constant.TASK_PENDING_CONSUMER_HEIGHT} {
+		client := &rollbackFailureRedis{balance: 1000, consumerHeights: map[string]string{field: "100"}}
+		rdb.RdbBalanceClient, rdb.RdbUtxoClient = client, client
+		if err := RollbackIndexerFromHeight(100); !errors.Is(err, ErrRollbackIncomplete) || !strings.Contains(err.Error(), "overlaps") {
+			t.Fatalf("overlapping consumer not blocked: %v", err)
+		}
+		if client.executions != 0 || client.balance != 1000 || client.marker == "" {
+			t.Fatal("overlap must preserve state and require manual recovery")
+		}
+		if err := EnsureNoIncompleteRollback(ctx); err == nil {
+			t.Fatal("overlap must also block restart")
+		}
 	}
 }
 

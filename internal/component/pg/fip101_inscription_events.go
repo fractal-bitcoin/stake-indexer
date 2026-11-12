@@ -262,6 +262,67 @@ WHERE r.indexer_id = $1 AND r.height <= $2
 	return ratio, nil
 }
 
+type IndexerCommissionState struct {
+	IndexerID          string
+	IndexRatio         float64
+	LastUpdateHeight   uint32
+	DelayedRatio       float64
+	DelayedEventHeight uint32
+	HasDelayed         bool
+}
+
+// ListIndexerCommissionStatesAtHeight rebuilds current and pending commission
+// from registrations and valid confirmed events on the retained branch.
+func ListIndexerCommissionStatesAtHeight(ctx context.Context, height, activationBlocks uint32) ([]IndexerCommissionState, error) {
+	if StakeDB == nil {
+		return nil, fmt.Errorf("stake database is not initialized")
+	}
+	const sqlText = `
+SELECT r.indexer_id, COALESCE(active.index_ratio, r.index_ratio),
+       COALESCE(latest.height, r.height), latest.index_ratio, latest.height
+FROM stake_indexer_registers r
+LEFT JOIN LATERAL (
+    SELECT e.index_ratio, e.height FROM fip101_inscription_events e
+    WHERE e.indexer_id = r.indexer_id AND e.op = 'commission_rate'
+      AND e.biz_invalid_flags = 0 AND e.height >= r.height
+      AND e.height <= $1 AND e.height <> $3
+    ORDER BY e.height DESC, e.tx_idx DESC, e.txid DESC LIMIT 1
+) latest ON TRUE
+LEFT JOIN LATERAL (
+    SELECT e.index_ratio FROM fip101_inscription_events e
+    WHERE e.indexer_id = r.indexer_id AND e.op = 'commission_rate'
+      AND e.biz_invalid_flags = 0 AND e.height >= r.height
+      AND e.height <= $2 AND e.height <> $3
+    ORDER BY e.height DESC, e.tx_idx DESC, e.txid DESC LIMIT 1
+) active ON TRUE
+WHERE r.height <= $1
+ORDER BY r.indexer_id`
+	rows, err := StakeDB.QueryContext(ctx, sqlText, int64(height), int64(height)-int64(activationBlocks), int64(constant.MEMPOOL_HEIGHT))
+	if err != nil {
+		return nil, fmt.Errorf("query commission states failed: %w", err)
+	}
+	defer rows.Close()
+	var result []IndexerCommissionState
+	for rows.Next() {
+		var state IndexerCommissionState
+		var ratio sql.NullFloat64
+		var eventHeight sql.NullInt64
+		if err := rows.Scan(&state.IndexerID, &state.IndexRatio, &state.LastUpdateHeight, &ratio, &eventHeight); err != nil {
+			return nil, fmt.Errorf("scan commission state failed: %w", err)
+		}
+		state.HasDelayed = ratio.Valid && eventHeight.Valid
+		if state.HasDelayed {
+			state.DelayedRatio = ratio.Float64
+			state.DelayedEventHeight = uint32(eventHeight.Int64)
+		}
+		result = append(result, state)
+	}
+	if err := rows.Err(); err != nil {
+		return nil, fmt.Errorf("iterate commission states failed: %w", err)
+	}
+	return result, nil
+}
+
 func GetFIP101ActorAddressByTxIDAndOp(ctx context.Context, txID, op string) (string, error) {
 	if StakeDB == nil {
 		return "", nil

@@ -4,10 +4,13 @@ import (
 	"context"
 	"errors"
 	"fmt"
+	"stake_indexer/conf"
 	"stake_indexer/constant"
 	idxbootstrap "stake_indexer/internal/component/init"
 	"stake_indexer/internal/component/pg"
 	"stake_indexer/internal/component/redis"
+	"stake_indexer/internal/entry/slow"
+	protocolparser "stake_indexer/internal/parser/protocol"
 
 	redis "github.com/go-redis/redis/v8"
 )
@@ -15,7 +18,7 @@ import (
 // ErrRollbackIncomplete forbids automatic retries after potentially partial writes.
 var ErrRollbackIncomplete = errors.New("indexer rollback requires manual recovery")
 
-const indexerRollbackMarkerKey = "si:rollback:in_progress"
+const indexerRollbackMarkerKey = constant.REDIS_INDEXER_ROLLBACK_MARKER_KEY
 
 // A marker has no expiry: interrupted rollbacks require manual recovery.
 func EnsureNoIncompleteRollback(checkCtx context.Context) error {
@@ -48,6 +51,8 @@ func completeIndexerRollback() error {
 }
 
 func RollbackIndexerFromHeight(fromHeight uint32) (err error) {
+	slow.RewardStateMu.Lock()
+	defer slow.RewardStateMu.Unlock()
 	if err := EnsureNoIncompleteRollback(ctx); err != nil {
 		return fmt.Errorf("%w: %w", ErrRollbackIncomplete, err)
 	}
@@ -91,6 +96,21 @@ func RollbackIndexerFromHeight(fromHeight uint32) (err error) {
 			err = fmt.Errorf("%w: %w", ErrRollbackIncomplete, err)
 		}
 	}()
+	// Snapshot consumers use their own heights. Rewinding their financial state
+	// is a manual recovery operation; do not silently reuse a future snapshot.
+	for _, field := range []string{constant.TASK_SNAPSHOT_CONSUMER_HEIGHT, constant.TASK_PENDING_CONSUMER_HEIGHT} {
+		height, exists, err := GetInfoFieldUInt32(field)
+		if err != nil {
+			return err
+		}
+		if exists && height >= fromHeight {
+			return fmt.Errorf("rollback from %d overlaps %s=%d; manual reward recovery required", fromHeight, field, height)
+		}
+	}
+	previousRegisters, err := pgdb.ListStakeIndexerRegisters(ctx)
+	if err != nil {
+		return fmt.Errorf("load registrations before rollback failed: %w", err)
+	}
 	if err := rollbackRealtimeBalanceFromHeight(fromHeight); err != nil {
 		return err
 	}
@@ -126,10 +146,43 @@ func RollbackIndexerFromHeight(fromHeight uint32) (err error) {
 	if err := pgdb.DeleteSyncBlocksFromHeight(ctx, fromHeight); err != nil {
 		return err
 	}
+	if err := rebuildIndexerCommissionState(rollbackTo, previousRegisters); err != nil {
+		return fmt.Errorf("rebuild commission state after rollback failed: %w", err)
+	}
 	if err := idxbootstrap.InitIndexerStatusCache(ctx); err != nil {
 		return fmt.Errorf("rebuild indexer status cache after rollback failed: %w", err)
 	}
 	return completeIndexerRollback()
+}
+
+func rebuildIndexerCommissionState(height uint32, previousRegisters []pgdb.StakeIndexerRegister) error {
+	states, err := pgdb.ListIndexerCommissionStatesAtHeight(ctx, height, conf.StakeRewardCfg.CommissionActivationBlocks)
+	if err != nil {
+		return err
+	}
+	// Include removed registrations: clear only commission fields, preserving
+	// unrelated reward counters in the same hashes.
+	pipe := rdb.RdbBalanceClient.Pipeline()
+	defer pipe.Close()
+	pipe.Del(ctx, constant.REDIS_STAKE_INDEXER_DELAYED_COMMISSION_KEY)
+	for _, reg := range previousRegisters {
+		pipe.HDel(ctx, constant.GetIndexerInfoKey(reg.IndexerID), "index_ratio", "last_update_height")
+	}
+	for _, state := range states {
+		pipe.HSet(ctx, constant.GetIndexerInfoKey(state.IndexerID), map[string]interface{}{
+			"index_ratio":        protocolparser.FormatRatio(state.IndexRatio),
+			"last_update_height": state.LastUpdateHeight,
+		})
+		if state.HasDelayed {
+			effectiveHeight := uint64(state.DelayedEventHeight) + uint64(conf.StakeRewardCfg.CommissionActivationBlocks)
+			pipe.HSet(ctx, constant.REDIS_STAKE_INDEXER_DELAYED_COMMISSION_KEY, state.IndexerID,
+				fmt.Sprintf("%s|%d|%d", protocolparser.FormatRatio(state.DelayedRatio), state.DelayedEventHeight, effectiveHeight))
+		}
+	}
+	if _, err := pipe.Exec(ctx); err != nil {
+		return fmt.Errorf("write rebuilt commission state failed: %w", err)
+	}
+	return nil
 }
 
 func rollbackUtxoOneBlock(height uint32) error {
