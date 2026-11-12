@@ -2,6 +2,7 @@ package slow
 
 import (
 	"context"
+	"errors"
 	"fmt"
 	"stake_indexer/conf"
 	"stake_indexer/constant"
@@ -122,6 +123,10 @@ func SyncStakeRewardIndexer() {
 			}
 			ok, err := consumeRewardSnapshotBlock(h)
 			if err != nil {
+				if errors.Is(err, ErrRewardConsumptionIncomplete) {
+					logger.Log.Fatal("reward consumption failed; manual recovery required", zap.Error(err), zap.Uint32("height", h))
+					return
+				}
 				logger.Log.Error("syncStakeRewardIndexer consume block failed",
 					zap.Error(err),
 					zap.Uint32("height", h))
@@ -177,8 +182,12 @@ func GetSnapshotConsumerHeight() (uint32, bool, error) {
 }
 
 func consumeRewardSnapshotBlock(height uint32) (ok bool, err error) {
+	persistenceStarted := false
 	defer func() {
 		if err != nil {
+			if persistenceStarted {
+				err = fmt.Errorf("%w: %w", ErrRewardConsumptionIncomplete, err)
+			}
 			rewardSyncManager.DiscardRewardChanges()
 		}
 	}()
@@ -213,6 +222,11 @@ func consumeRewardSnapshotBlock(height uint32) (ok bool, err error) {
 	if err := rewardSyncManager.ApplyFIP101EventsForSnapshot(height, events); err != nil {
 		return false, err
 	}
+	markerKey, err := BeginRewardPersistence(height, false)
+	if err != nil {
+		return false, err
+	}
+	persistenceStarted = true
 	if err := rewardSyncManager.SubmitBalanceBlock(protocolparser.BlockSnapshot{
 		Height:         syncBlock.Height,
 		HashHex:        syncBlock.BlockHash,
@@ -222,6 +236,9 @@ func consumeRewardSnapshotBlock(height uint32) (ok bool, err error) {
 		return false, err
 	}
 	if err := runRewardSnapshotWriteFlow(height, deltas); err != nil {
+		return false, err
+	}
+	if err := CompleteRewardPersistence(markerKey); err != nil {
 		return false, err
 	}
 	return true, nil

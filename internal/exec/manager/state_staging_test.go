@@ -2,14 +2,151 @@ package indexer
 
 import (
 	"context"
+	"errors"
+	"fmt"
 	"stake_indexer/conf"
 	"stake_indexer/constant"
 	rdb "stake_indexer/internal/component/redis"
+	"stake_indexer/internal/entry/slow"
 	"sync"
 	"testing"
+	"time"
 
 	redis "github.com/go-redis/redis/v8"
 )
+
+type rewardPersistenceClient struct {
+	redis.UniversalClient
+	markers                      map[string]string
+	startErr, readErr, deleteErr error
+}
+
+func (c *rewardPersistenceClient) Get(_ context.Context, key string) *redis.StringCmd {
+	if c.readErr != nil {
+		return redis.NewStringResult("", c.readErr)
+	}
+	if value, ok := c.markers[key]; ok {
+		return redis.NewStringResult(value, nil)
+	}
+	return redis.NewStringResult("", redis.Nil)
+}
+
+func (c *rewardPersistenceClient) SetNX(_ context.Context, key string, value interface{}, expiry time.Duration) *redis.BoolCmd {
+	if expiry != 0 {
+		return redis.NewBoolResult(false, errors.New("recovery marker must not expire"))
+	}
+	if _, exists := c.markers[key]; exists {
+		return redis.NewBoolResult(false, nil)
+	}
+	c.markers[key] = fmt.Sprint(value)
+	return redis.NewBoolResult(true, c.startErr)
+}
+
+func (c *rewardPersistenceClient) Del(_ context.Context, keys ...string) *redis.IntCmd {
+	if c.deleteErr != nil {
+		return redis.NewIntResult(0, c.deleteErr)
+	}
+	for _, key := range keys {
+		delete(c.markers, key)
+	}
+	return redis.NewIntResult(int64(len(keys)), nil)
+}
+
+func TestRewardPersistenceBlocksReplayAndRestartAfterFailure(t *testing.T) {
+	oldClient := rdb.RdbBalanceClient
+	t.Cleanup(func() { rdb.RdbBalanceClient = oldClient })
+	for _, pending := range []bool{false, true} {
+		for _, failure := range []string{"interrupted write", "start response lost", "completion", "existing marker"} {
+			t.Run(fmt.Sprintf("pending=%v/%s", pending, failure), func(t *testing.T) {
+				client := &rewardPersistenceClient{markers: make(map[string]string)}
+				rdb.RdbBalanceClient = client
+				mode := "allocated"
+				if pending {
+					mode = "pending"
+				}
+				key := "si:reward:in_progress:" + mode
+				cause := errors.New(failure)
+				switch failure {
+				case "start response lost":
+					client.startErr = cause
+				case "completion":
+					client.deleteErr = cause
+				case "existing marker":
+					client.markers[key] = "99"
+				}
+				markerKey, err := slow.BeginRewardPersistence(101, pending)
+				if failure == "start response lost" || failure == "existing marker" {
+					if !errors.Is(err, slow.ErrRewardConsumptionIncomplete) || markerKey != "" {
+						t.Fatalf("marker failure must prevent starting writes: key=%q err=%v", markerKey, err)
+					}
+					if failure == "start response lost" && !errors.Is(err, cause) {
+						t.Fatalf("lost original error: %v", err)
+					}
+				} else {
+					if err != nil || markerKey != key || client.markers[key] != "101" {
+						t.Fatalf("writes require a durable height marker: key=%q err=%v", markerKey, err)
+					}
+					// An interrupted PG/Redis write leaves the start marker intact.
+					if failure == "completion" {
+						err := slow.CompleteRewardPersistence(markerKey)
+						if !errors.Is(err, slow.ErrRewardConsumptionIncomplete) || !errors.Is(err, cause) {
+							t.Fatalf("completion failure must require recovery: %v", err)
+						}
+					}
+				}
+				if _, err := slow.BeginRewardPersistence(101, pending); !errors.Is(err, slow.ErrRewardConsumptionIncomplete) {
+					t.Fatalf("replay not blocked: %v", err)
+				}
+				// Startup uses only persisted Redis state, independently of manager caches.
+				if err := slow.EnsureNoIncompleteRewardConsumption(context.Background()); !errors.Is(err, slow.ErrRewardConsumptionIncomplete) {
+					t.Fatalf("restart not blocked: %v", err)
+				}
+			})
+		}
+	}
+}
+
+func TestRewardPersistenceSuccessfulModesAndStartupChecks(t *testing.T) {
+	oldClient := rdb.RdbBalanceClient
+	t.Cleanup(func() { rdb.RdbBalanceClient = oldClient })
+	client := &rewardPersistenceClient{markers: make(map[string]string)}
+	rdb.RdbBalanceClient = client
+	if err := slow.EnsureNoIncompleteRewardConsumption(context.Background()); err != nil {
+		t.Fatal(err)
+	}
+	// Independent consumers may both have an in-flight marker.
+	allocatedKey, err := slow.BeginRewardPersistence(101, false)
+	if err != nil {
+		t.Fatal(err)
+	}
+	pendingKey, err := slow.BeginRewardPersistence(102, true)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if len(client.markers) != 2 {
+		t.Fatal("independent consumers must retain separate markers")
+	}
+	if err := slow.CompleteRewardPersistence(allocatedKey); err != nil {
+		t.Fatal(err)
+	}
+	if err := slow.CompleteRewardPersistence(pendingKey); err != nil {
+		t.Fatal(err)
+	}
+	if len(client.markers) != 0 {
+		t.Fatal("successful writes retained recovery markers")
+	}
+	if err := slow.EnsureNoIncompleteRewardConsumption(context.Background()); err != nil {
+		t.Fatal(err)
+	}
+	client.readErr = errors.New("Redis unavailable")
+	if err := slow.EnsureNoIncompleteRewardConsumption(context.Background()); !errors.Is(err, client.readErr) {
+		t.Fatalf("startup ignored marker read failure: %v", err)
+	}
+	rdb.RdbBalanceClient = nil
+	if err := slow.EnsureNoIncompleteRewardConsumption(context.Background()); err == nil {
+		t.Fatal("startup accepted missing Redis")
+	}
+}
 
 func TestFailedRewardCalculationDiscardsUncommittedStakeDeltas(t *testing.T) {
 	for _, pending := range []bool{false, true} {

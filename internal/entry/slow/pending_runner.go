@@ -1,6 +1,8 @@
 package slow
 
 import (
+	"errors"
+	"fmt"
 	"stake_indexer/conf"
 	"stake_indexer/constant"
 	logger "stake_indexer/internal/component/log"
@@ -97,6 +99,10 @@ func SyncPendingRewardIndexer() {
 			}
 			ok, err := consumePendingRewardSnapshotBlock(h)
 			if err != nil {
+				if errors.Is(err, ErrRewardConsumptionIncomplete) {
+					logger.Log.Fatal("pending reward consumption failed; manual recovery required", zap.Error(err), zap.Uint32("height", h))
+					return
+				}
 				logger.Log.Error("syncPendingRewardIndexer consume block failed",
 					zap.Error(err),
 					zap.Uint32("height", h))
@@ -144,8 +150,12 @@ func GetPendingConsumerHeight() (uint32, bool, error) {
 }
 
 func consumePendingRewardSnapshotBlock(height uint32) (ok bool, err error) {
+	persistenceStarted := false
 	defer func() {
 		if err != nil {
+			if persistenceStarted {
+				err = fmt.Errorf("%w: %w", ErrRewardConsumptionIncomplete, err)
+			}
 			pendingRewardSyncManager.DiscardRewardChanges()
 		}
 	}()
@@ -178,6 +188,11 @@ func consumePendingRewardSnapshotBlock(height uint32) (ok bool, err error) {
 	if err := pendingRewardSyncManager.ApplyFIP101EventsForSnapshot(height, events); err != nil {
 		return false, err
 	}
+	markerKey, err := BeginRewardPersistence(height, true)
+	if err != nil {
+		return false, err
+	}
+	persistenceStarted = true
 	if height >= conf.StakeRewardCfg.Stage2StartHeight {
 		if err := pendingRewardSyncManager.SubmitBalanceBlock(protocolparser.BlockSnapshot{
 			Height:         syncBlock.Height,
@@ -189,6 +204,9 @@ func consumePendingRewardSnapshotBlock(height uint32) (ok bool, err error) {
 		}
 	}
 	if err := runPendingRewardSnapshotWriteFlow(height, deltas); err != nil {
+		return false, err
+	}
+	if err := CompleteRewardPersistence(markerKey); err != nil {
 		return false, err
 	}
 	return true, nil

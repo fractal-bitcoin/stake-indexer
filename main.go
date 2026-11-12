@@ -69,16 +69,19 @@ func bootstrap() error {
 	if err := pgdb.EnsureNoPreparedSyncBlocks(context.Background()); err != nil {
 		return err
 	}
-	if count, err := idxbootstrap.SyncEarlySupporterRewardAllocations(context.Background(), conf.StakeRewardCfg.EarlySupporterRewardsFile); err != nil {
-		return fmt.Errorf("sync early supporter reward allocations failed: %w", err)
-	} else {
-		logger.Log.Info("early supporter reward allocations synced", zap.Int("count", count))
-	}
 	if err := rdb.InitAll("conf/rdb_balance.yaml", "conf/rdb_utxo.yaml"); err != nil {
 		return fmt.Errorf("init redis failed: %w", err)
 	}
 	if err := idxrollback.EnsureNoIncompleteRollback(context.Background()); err != nil {
 		return err
+	}
+	if err := entryslow.EnsureNoIncompleteRewardConsumption(context.Background()); err != nil {
+		return err
+	}
+	if count, err := idxbootstrap.SyncEarlySupporterRewardAllocations(context.Background(), conf.StakeRewardCfg.EarlySupporterRewardsFile); err != nil {
+		return fmt.Errorf("sync early supporter reward allocations failed: %w", err)
+	} else {
+		logger.Log.Info("early supporter reward allocations synced", zap.Int("count", count))
 	}
 	if conf.StakeRewardCfg.EnableMempoolIndexing {
 		if err := idxbootstrap.ResetMempoolSnapshotOnStartup(context.Background()); err != nil {
