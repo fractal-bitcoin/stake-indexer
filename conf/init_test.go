@@ -204,6 +204,27 @@ func TestLoad_FixLegacyIndexerClaimRewards_DefaultTrue(t *testing.T) {
 	}
 }
 
+func TestLoad_LegacyStakeClaimedRewardsFile(t *testing.T) {
+	for _, tc := range []struct{ name, config, want string }{
+		{"default", "index_start_height: 1760000\n", "conf/legacy_stake_claimed_rewards.yaml"},
+		{"custom", "legacy_stake_claimed_rewards_file: ' custom/claims.yaml '\n", "custom/claims.yaml"},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			filename := filepath.Join(t.TempDir(), "config.yaml")
+			if err := os.WriteFile(filename, []byte(tc.config), 0o600); err != nil {
+				t.Fatal(err)
+			}
+			cfg, err := Load(filename)
+			if err != nil {
+				t.Fatal(err)
+			}
+			if cfg.LegacyStakeClaimedRewardsFile != tc.want {
+				t.Fatalf("historical claims file = %q, want %q", cfg.LegacyStakeClaimedRewardsFile, tc.want)
+			}
+		})
+	}
+}
+
 func TestLoad_FixLegacyIndexerClaimRewards_False(t *testing.T) {
 	tempDir := t.TempDir()
 	configPath := filepath.Join(tempDir, "config.yaml")

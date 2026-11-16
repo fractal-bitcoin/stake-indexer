@@ -89,6 +89,11 @@ func bootstrap() error {
 	if err := idxbootstrap.CleanupLegacyIndexerArtifactsOnStartup(context.Background()); err != nil {
 		return fmt.Errorf("cleanup legacy indexer artifacts on startup failed: %w", err)
 	}
+	if inserted, err := idxbootstrap.SyncLegacyStakeClaimedRewards(context.Background(), conf.StakeRewardCfg.LegacyStakeClaimedRewardsFile); err != nil {
+		return fmt.Errorf("sync legacy stake claimed rewards failed: %w", err)
+	} else {
+		logger.Log.Info("legacy stake claimed rewards synced", zap.Int("inserted", inserted))
+	}
 	idxbootstrap.StartLegacyIndexerClaimRewardBackfill(context.Background(), indexer.LegacyIndexerClaimRewardFixes())
 	if err := idxbootstrap.InitIndexerStatusCache(context.Background()); err != nil {
 		return fmt.Errorf("init indexer status cache failed: %w", err)

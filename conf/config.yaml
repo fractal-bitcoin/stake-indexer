@@ -15,6 +15,7 @@ state_api_base_url: ""
 state_api_auth: ""
 state_api_timeout: 5s
 early_supporter_rewards_file: conf/early_supporter_rewards.yaml
+legacy_stake_claimed_rewards_file: conf/legacy_stake_claimed_rewards.yaml
 reward_claim_sender_address_keys: []
 fix_legacy_indexer_claim_rewards: true
 indexer_allowlist_windows:
