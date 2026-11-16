@@ -93,7 +93,8 @@ func (m *Manager) validateStakeTxWithPayload(height uint32, tx *stake.TxSnapshot
 		return nil, false, nil
 	}
 	addressTypeCode, ok := stake.ParseAddressTypeCode(addressTypeRaw)
-	if !ok {
+	// Stake bindings use the key-path Taproot user type emitted as code 8 by stake-service.
+	if !ok || addressTypeCode != 8 {
 		return nil, false, nil
 	}
 	addressType := strconv.FormatUint(addressTypeCode, 10)
