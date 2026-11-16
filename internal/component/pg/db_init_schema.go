@@ -248,6 +248,7 @@ CREATE TABLE IF NOT EXISTS stake_mempool_events (
     user_address TEXT NOT NULL DEFAULT '',
     reward_address TEXT NOT NULL DEFAULT '',
     stake_address TEXT NOT NULL DEFAULT '',
+    reward_type TEXT NOT NULL DEFAULT '',
     amount BIGINT NOT NULL DEFAULT 0,
     index_ratio DOUBLE PRECISION NOT NULL DEFAULT 0,
     indexer_name TEXT NOT NULL DEFAULT '',
@@ -256,11 +257,13 @@ CREATE TABLE IF NOT EXISTS stake_mempool_events (
     biz_invalid_flags BIGINT NOT NULL DEFAULT 0,
     tx_idx INT NOT NULL DEFAULT 0
 );
+ALTER TABLE stake_mempool_events ADD COLUMN IF NOT EXISTS reward_type TEXT NOT NULL DEFAULT '';
 CREATE INDEX IF NOT EXISTS idx_stake_mempool_events_op ON stake_mempool_events(op);
 CREATE INDEX IF NOT EXISTS idx_stake_mempool_events_height ON stake_mempool_events(height);
 CREATE INDEX IF NOT EXISTS idx_stake_mempool_events_indexer_id ON stake_mempool_events(indexer_id);
 CREATE INDEX IF NOT EXISTS idx_stake_mempool_events_user_address ON stake_mempool_events(user_address);
 CREATE INDEX IF NOT EXISTS idx_stake_mempool_events_reward_address ON stake_mempool_events(reward_address);
+CREATE INDEX IF NOT EXISTS idx_stake_mempool_events_reward_type ON stake_mempool_events(reward_type);
 
 CREATE TABLE IF NOT EXISTS fip101_inscription_events (
     txid TEXT PRIMARY KEY,
@@ -288,6 +291,20 @@ CREATE INDEX IF NOT EXISTS idx_fip101_inscription_events_reward_address ON fip10
 
 	if _, err := StakeDB.Exec(ddl); err != nil {
 		return fmt.Errorf("init stake schema failed: %w", err)
+	}
+
+	// Concurrent index builds must run separately, outside the schema DDL's
+	// implicit transaction, so existing reward allocations remain writable.
+	concurrentIndexes := []string{
+		`CREATE INDEX CONCURRENTLY IF NOT EXISTS idx_stake_allocated_rewards_user_type_amount
+ON public.stake_allocated_rewards (user_address, reward_type) INCLUDE (allocate_amount)`,
+		`CREATE INDEX CONCURRENTLY IF NOT EXISTS idx_stake_allocated_rewards_indexer_type_amount
+ON public.stake_allocated_rewards (indexer_id, reward_type) INCLUDE (allocate_amount)`,
+	}
+	for _, indexDDL := range concurrentIndexes {
+		if _, err := StakeDB.Exec(indexDDL); err != nil {
+			return fmt.Errorf("init stake reward covering index failed: %w", err)
+		}
 	}
 	return nil
 }

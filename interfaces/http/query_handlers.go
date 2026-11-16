@@ -8,6 +8,7 @@ import (
 	"strconv"
 	"strings"
 
+	"stake_indexer/conf"
 	"stake_indexer/constant"
 	"stake_indexer/internal/component/node"
 	pgdb "stake_indexer/internal/component/pg"
@@ -38,6 +39,9 @@ func validatePageParams(params *PageReqParams) error {
 	}
 	if params.Limit > maxPageLimit {
 		return fmt.Errorf("limit must be <= %d", maxPageLimit)
+	}
+	if params.Limit < 0 {
+		return fmt.Errorf("limit must be >= 0")
 	}
 	if params.Start < 0 {
 		return fmt.Errorf("start must be >= 0")
@@ -1131,22 +1135,67 @@ func GetUserRewardSummary(c *gin.Context) (rData ResponseData, err error) {
 		rData.Msg = err.Error()
 		return rData, err
 	}
-	claimableAmount := calculateClaimableRewardAmount(balance.AllocatedAmount, balance.ClaimedAmount, balance.PendingClaimedAmount)
+	earlySupporterAllocatedAmount := balance.EarlySupporterStake.AllocatedAmount + balance.EarlySupporterIndexer.AllocatedAmount
+	earlySupporterClaimedAmount := balance.EarlySupporterStake.ClaimedAmount + balance.EarlySupporterIndexer.ClaimedAmount
+	earlySupporterPendingClaimedAmount := balance.EarlySupporterStake.PendingClaimedAmount + balance.EarlySupporterIndexer.PendingClaimedAmount
+	allocatedAmount := balance.Stake.AllocatedAmount + balance.Indexer.AllocatedAmount + earlySupporterAllocatedAmount
+	claimedAmount := balance.Stake.ClaimedAmount + balance.Indexer.ClaimedAmount + earlySupporterClaimedAmount
+	pendingClaimedAmount := balance.Stake.PendingClaimedAmount + balance.Indexer.PendingClaimedAmount + earlySupporterPendingClaimedAmount
+	claimableStakeReward := calculateClaimableRewardAmount(
+		balance.Stake.AllocatedAmount,
+		balance.Stake.ClaimedAmount,
+		balance.Stake.PendingClaimedAmount,
+	)
+	claimableIndexerReward := calculateClaimableRewardAmount(
+		balance.Indexer.AllocatedAmount,
+		balance.Indexer.ClaimedAmount,
+		balance.Indexer.PendingClaimedAmount,
+	)
+	claimableEarlySupporterStakeReward := calculateClaimableRewardAmount(
+		balance.EarlySupporterStake.AllocatedAmount,
+		balance.EarlySupporterStake.ClaimedAmount,
+		balance.EarlySupporterStake.PendingClaimedAmount,
+	)
+	claimableEarlySupporterIndexerReward := calculateClaimableRewardAmount(
+		balance.EarlySupporterIndexer.AllocatedAmount,
+		balance.EarlySupporterIndexer.ClaimedAmount,
+		balance.EarlySupporterIndexer.PendingClaimedAmount,
+	)
+	claimableEarlySupporterReward := claimableEarlySupporterStakeReward + claimableEarlySupporterIndexerReward
+	claimableAmount := calculateClaimableRewardAmount(allocatedAmount, claimedAmount, pendingClaimedAmount)
 	canClaim := claimableAmount > 0
 	if hasRequestedAmount {
 		canClaim = requestedAmount <= claimableAmount
 	}
 
 	rData.Data = UserRewardSummaryResp{
-		UserAddress:          userAddress,
-		AllocatedAmount:      balance.AllocatedAmount,
-		ClaimedAmount:        balance.ClaimedAmount,
-		ClaimedStakeReward:   balance.ClaimedStakeReward,
-		ClaimedIndexerReward: balance.ClaimedIndexerReward,
-		PendingClaimedAmount: balance.PendingClaimedAmount,
-		ClaimableAmount:      claimableAmount,
-		RequestedAmount:      requestedAmount,
-		CanClaim:             canClaim,
+		UserAddress:                               userAddress,
+		AllocatedAmount:                           allocatedAmount,
+		AllocatedStakeReward:                      balance.Stake.AllocatedAmount,
+		AllocatedIndexerReward:                    balance.Indexer.AllocatedAmount,
+		AllocatedEarlySupporterReward:             earlySupporterAllocatedAmount,
+		AllocatedEarlySupporterStakeReward:        balance.EarlySupporterStake.AllocatedAmount,
+		AllocatedEarlySupporterIndexerReward:      balance.EarlySupporterIndexer.AllocatedAmount,
+		ClaimedAmount:                             claimedAmount,
+		ClaimedStakeReward:                        balance.Stake.ClaimedAmount,
+		ClaimedIndexerReward:                      balance.Indexer.ClaimedAmount,
+		ClaimedEarlySupporterReward:               earlySupporterClaimedAmount,
+		ClaimedEarlySupporterStakeReward:          balance.EarlySupporterStake.ClaimedAmount,
+		ClaimedEarlySupporterIndexerReward:        balance.EarlySupporterIndexer.ClaimedAmount,
+		PendingClaimedAmount:                      pendingClaimedAmount,
+		PendingClaimedStakeReward:                 balance.Stake.PendingClaimedAmount,
+		PendingClaimedIndexerReward:               balance.Indexer.PendingClaimedAmount,
+		PendingClaimedEarlySupporterReward:        earlySupporterPendingClaimedAmount,
+		PendingClaimedEarlySupporterStakeReward:   balance.EarlySupporterStake.PendingClaimedAmount,
+		PendingClaimedEarlySupporterIndexerReward: balance.EarlySupporterIndexer.PendingClaimedAmount,
+		ClaimableAmount:                           claimableAmount,
+		ClaimableStakeReward:                      claimableStakeReward,
+		ClaimableIndexerReward:                    claimableIndexerReward,
+		ClaimableEarlySupporterReward:             claimableEarlySupporterReward,
+		ClaimableEarlySupporterStakeReward:        claimableEarlySupporterStakeReward,
+		ClaimableEarlySupporterIndexerReward:      claimableEarlySupporterIndexerReward,
+		RequestedAmount:                           requestedAmount,
+		CanClaim:                                  canClaim,
 	}
 	return rData, nil
 }
@@ -1233,25 +1282,11 @@ func GetIndexerStatus(c *gin.Context) (rData ResponseData, err error) {
 		stakeRewardSyncHeight = h
 	}
 
-	latestAllocatedRewardHeight := uint32(0)
-	latestAllocatedRewardAmount := uint64(0)
-	height, exists, latestErr := pgdb.GetLatestStakeAllocatedRewardHeight(ctx)
+	latestAllocatedRewardHeight, latestAllocatedRewardAmount, latestErr := pgdb.GetLatestStakeAllocatedRewardStatus(ctx, conf.StakeRewardCfg.Stage2StartHeight)
 	if latestErr != nil {
 		rData.Code = errorCodeInternal
 		rData.Msg = latestErr.Error()
 		return rData, latestErr
-	}
-	if exists {
-		latestAllocatedRewardHeight = height
-		syncBlock, blockErr := pgdb.GetSyncBlock(ctx, height)
-		if blockErr != nil {
-			rData.Code = errorCodeInternal
-			rData.Msg = blockErr.Error()
-			return rData, blockErr
-		}
-		if syncBlock != nil {
-			latestAllocatedRewardAmount = syncBlock.CoinbaseReward
-		}
 	}
 
 	rData.Data = IndexerStatusResp{
@@ -1376,6 +1411,7 @@ func GetMempoolProtocolTxs(c *gin.Context) (rData ResponseData, err error) {
 			UserAddress:        item.UserAddress,
 			RewardAddress:      item.RewardAddress,
 			StakeAddress:       item.StakeAddress,
+			RewardType:         item.RewardType,
 			Amount:             item.Amount,
 			IndexRatio:         item.IndexRatio,
 			IndexerName:        item.IndexerName,

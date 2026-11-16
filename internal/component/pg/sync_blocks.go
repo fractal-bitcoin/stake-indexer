@@ -17,38 +17,21 @@ type SyncBlock struct {
 	IsRewardBlockVersion bool
 }
 
-func UpsertSyncBlock(ctx context.Context, tx *sql.Tx, block SyncBlock) error {
+// EnsureNoPreparedSyncBlocks refuses replay of a possibly partially applied batch.
+// Run before startup mutations and background workers.
+func EnsureNoPreparedSyncBlocks(ctx context.Context) error {
 	if StakeDB == nil {
+		return fmt.Errorf("cannot check prepared blocks: stake database is not initialized")
+	}
+	var height uint32
+	err := StakeDB.QueryRowContext(ctx, `SELECT height FROM sync_blocks WHERE state <> 'committed' ORDER BY height LIMIT 1`).Scan(&height)
+	if err == sql.ErrNoRows {
 		return nil
 	}
-	execer := stakeExecer(StakeDB)
-	const sqlText = `
-INSERT INTO sync_blocks (
-    height, block_hash, parent_hash, version, coinbase_reward, state, is_reward_block_version
-) VALUES ($1,$2,$3,$4,$5,$6,$7)
-ON CONFLICT (height) DO UPDATE
-SET
-    block_hash = EXCLUDED.block_hash,
-    parent_hash = EXCLUDED.parent_hash,
-    version = EXCLUDED.version,
-    coinbase_reward = EXCLUDED.coinbase_reward,
-    state = EXCLUDED.state,
-    is_reward_block_version = EXCLUDED.is_reward_block_version
-`
-	if _, err := execer.ExecContext(
-		ctx,
-		sqlText,
-		block.Height,
-		block.BlockHash,
-		block.ParentHash,
-		block.Version,
-		block.CoinbaseReward,
-		block.State,
-		isRewardBlockVersionByVersion(block.Version),
-	); err != nil {
-		return fmt.Errorf("upsert sync block failed: %w", err)
+	if err != nil {
+		return fmt.Errorf("check prepared sync blocks failed: %w", err)
 	}
-	return nil
+	return fmt.Errorf("uncommitted sync block at height %d; partial writes may exist, manual recovery required before restart", height)
 }
 
 func UpsertSyncBlocksBatch(ctx context.Context, tx *sql.Tx, blocks []SyncBlock) error {

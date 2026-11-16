@@ -15,6 +15,7 @@ type StakeMempoolEvent struct {
 	UserAddress        string
 	RewardAddress      string
 	StakeAddress       string
+	RewardType         string
 	Amount             uint64
 	IndexRatio         float64
 	IndexerName        string
@@ -32,9 +33,9 @@ func UpsertStakeMempoolEvent(ctx context.Context, item StakeMempoolEvent) error 
 	const sqlText = `
 INSERT INTO stake_mempool_events (
     txid, op, height, inscription_content, indexer_id, user_address, reward_address, stake_address,
-    amount, index_ratio, indexer_name,
+    reward_type, amount, index_ratio, indexer_name,
     prove_block_height, prove_data_hash, biz_invalid_flags, tx_idx
-) VALUES ($1,$2,$3,$4,$5,$6,$7,$8,$9,$10,$11,$12,$13,$14,$15)
+) VALUES ($1,$2,$3,$4,$5,$6,$7,$8,$9,$10,$11,$12,$13,$14,$15,$16)
 ON CONFLICT (txid) DO UPDATE
 SET
     op = EXCLUDED.op,
@@ -44,6 +45,7 @@ SET
     user_address = EXCLUDED.user_address,
     reward_address = EXCLUDED.reward_address,
     stake_address = EXCLUDED.stake_address,
+    reward_type = EXCLUDED.reward_type,
     amount = EXCLUDED.amount,
     index_ratio = EXCLUDED.index_ratio,
     indexer_name = EXCLUDED.indexer_name,
@@ -64,6 +66,7 @@ SET
 		item.UserAddress,
 		item.RewardAddress,
 		item.StakeAddress,
+		item.RewardType,
 		item.Amount,
 		item.IndexRatio,
 		item.IndexerName,
@@ -183,7 +186,7 @@ func ListStakeMempoolEvents(ctx context.Context, op, userAddress, rewardAddress,
 	sb.WriteString(`
 SELECT
     txid, op, height, inscription_content, indexer_id, user_address, reward_address, stake_address,
-    amount, index_ratio, indexer_name,
+    reward_type, amount, index_ratio, indexer_name,
     prove_block_height, prove_data_hash, biz_invalid_flags, tx_idx
 FROM stake_mempool_events
 `)
@@ -216,6 +219,7 @@ FROM stake_mempool_events
 			&item.UserAddress,
 			&item.RewardAddress,
 			&item.StakeAddress,
+			&item.RewardType,
 			&amount,
 			&item.IndexRatio,
 			&item.IndexerName,

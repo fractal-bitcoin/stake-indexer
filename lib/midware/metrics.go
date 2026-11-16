@@ -123,7 +123,8 @@ func (sm *serviceMetrics) Dump(keyFilter, typeFilter, stageFilter string) (metri
 
 		sm.flushData(itemIdx)
 		data := &(sm.metricsItemCache[itemIdx])
-		data.m.RLock()
+		// Dump also clears expired counters, so it requires exclusive access.
+		data.m.Lock()
 
 		for _, durIdx := range enabledMetricsDurationDump {
 			stage := metricsStageName[durIdx]
@@ -155,7 +156,7 @@ func (sm *serviceMetrics) Dump(keyFilter, typeFilter, stageFilter string) (metri
 			metricFormat(&metricsBuilder, "latency_avg_"+keyName, sName, sType, stage, data.v[durIdx].latency/data.v[durIdx].value)
 		}
 
-		data.m.RUnlock()
+		data.m.Unlock()
 	}
 
 	metrics = metricsBuilder.String()
@@ -190,34 +191,12 @@ func (sm *serviceMetrics) flushData(itemIdx int64) {
 }
 
 func (sm *serviceMetrics) addOrSet(serviceName, serviceType string, isAdd bool, value int64, expire time.Duration) {
-	serviceKeyPair := serviceKey{
+	itemIdx, ok := sm.getOrCreateMetric(serviceKey{
 		Name: serviceName,
 		Type: serviceType,
-	}
-
-	sm.m.RLock()
-	itemIdx, ok := sm.metricsItemIdx[serviceKeyPair]
-	sm.m.RUnlock()
+	})
 	if !ok {
-		// add a new metrics item
-		nextItemIdx := atomic.LoadInt64(sm.n)
-		for {
-			if atomic.CompareAndSwapInt64(sm.n, nextItemIdx, (nextItemIdx + 1)) {
-				break
-			}
-			nextItemIdx = atomic.LoadInt64(sm.n)
-		}
-		// cap maximum metric entries
-		if nextItemIdx >= mapNumMax {
-			return
-		}
-		itemIdx = nextItemIdx
-		sm.metricsKeyCache[itemIdx].Name = serviceName
-		sm.metricsKeyCache[itemIdx].Type = serviceType
-
-		sm.m.Lock()
-		sm.metricsItemIdx[serviceKeyPair] = itemIdx
-		sm.m.Unlock()
+		return
 	}
 
 	data := &(sm.metricsItemCache[itemIdx])
@@ -230,6 +209,35 @@ func (sm *serviceMetrics) addOrSet(serviceName, serviceType string, isAdd bool, 
 	} else {
 		data.v[kAll].value = value
 	}
+}
+
+func (sm *serviceMetrics) getOrCreateMetric(key serviceKey) (int64, bool) {
+	sm.m.RLock()
+	itemIdx, ok := sm.metricsItemIdx[key]
+	sm.m.RUnlock()
+	if ok {
+		return itemIdx, true
+	}
+
+	sm.m.Lock()
+	defer sm.m.Unlock()
+	if itemIdx, ok = sm.metricsItemIdx[key]; ok {
+		return itemIdx, true
+	}
+	itemIdx = atomic.LoadInt64(sm.n)
+	if itemIdx >= mapNumMax {
+		return 0, false
+	}
+	sm.metricsKeyCache[itemIdx] = key
+	now := time.Now()
+	for _, durIdx := range enabledMetricsDuration {
+		sm.metricsItemCache[itemIdx].v[durIdx].expiredTime = now.Add(modifiedDuration[durIdx])
+	}
+	sm.metricsItemIdx[key] = itemIdx
+	// Publish the count only after initialization. Dump uses an atomic load,
+	// so every visible key is initialized and remains immutable thereafter.
+	atomic.StoreInt64(sm.n, itemIdx+1)
+	return itemIdx, true
 }
 
 // Set sets a counter value with an expiration duration.
@@ -258,42 +266,15 @@ func (sm *serviceMetrics) Update(serviceName, serviceType string, latencyDuratio
 	if latency <= 0 {
 		latency = 1
 	}
-	serviceKeyPair := serviceKey{
+	itemIdx, ok := sm.getOrCreateMetric(serviceKey{
 		Name: serviceName,
 		Type: serviceType,
-	}
-
-	sm.m.RLock()
-	itemIdx, ok := sm.metricsItemIdx[serviceKeyPair]
-	sm.m.RUnlock()
+	})
 	if !ok {
-		// add a new metrics item
-		nextItemIdx := atomic.LoadInt64(sm.n)
-		for {
-			if atomic.CompareAndSwapInt64(sm.n, nextItemIdx, (nextItemIdx + 1)) {
-				break
-			}
-			nextItemIdx = atomic.LoadInt64(sm.n)
-		}
-		// cap maximum metric entries
-		if nextItemIdx >= mapNumMax {
-			return
-		}
-		itemIdx = nextItemIdx
-		// initialize metric window timestamps
-		for _, durIdx := range enabledMetricsDuration {
-			sm.metricsItemCache[itemIdx].v[durIdx].expiredTime = time.Now().Add(modifiedDuration[durIdx])
-		}
-		sm.metricsKeyCache[itemIdx].Name = serviceName
-		sm.metricsKeyCache[itemIdx].Type = serviceType
-
-		sm.m.Lock()
-		sm.metricsItemIdx[serviceKeyPair] = itemIdx
-		sm.m.Unlock()
-	} else {
-		// rotate buckets before writing new values
-		sm.flushData(itemIdx)
+		return
 	}
+	// Rotate buckets before writing new values; new metrics have initialized windows.
+	sm.flushData(itemIdx)
 
 	data := &(sm.metricsItemCache[itemIdx])
 	data.m.Lock()

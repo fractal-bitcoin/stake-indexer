@@ -1,7 +1,6 @@
 package indexer
 
 import (
-	"fmt"
 	"strconv"
 	"strings"
 
@@ -19,7 +18,7 @@ func (d managerFastBlockDeps) FillTxInputAddresses(tx *stake.TxSnapshot, block *
 	d.m.fillTxInputAddressesFromBlock(tx, block)
 }
 
-func (d managerFastBlockDeps) ResolveBusinessInvalidFlags(currentHeight uint32, tx *stake.TxSnapshot, payload *stake.OpReturnPayload) uint64 {
+func (d managerFastBlockDeps) ResolveBusinessInvalidFlags(currentHeight uint32, tx *stake.TxSnapshot, payload *stake.OpReturnPayload) (uint64, error) {
 	return d.m.resolveFastBlockBusinessInvalidFlags(currentHeight, tx, payload)
 }
 
@@ -94,7 +93,8 @@ func (m *Manager) validateStakeTxWithPayload(height uint32, tx *stake.TxSnapshot
 		return nil, false, nil
 	}
 	addressTypeCode, ok := stake.ParseAddressTypeCode(addressTypeRaw)
-	if !ok {
+	// Stake bindings use the key-path Taproot user type emitted as code 8 by stake-service.
+	if !ok || addressTypeCode != 8 {
 		return nil, false, nil
 	}
 	addressType := strconv.FormatUint(addressTypeCode, 10)
@@ -114,7 +114,7 @@ func (m *Manager) validateStakeTxWithPayload(height uint32, tx *stake.TxSnapshot
 
 	derivedStakeAddress, err := stake.DeriveStakeAddress(indexerID, pubKeyHex, addressType, nil)
 	if err != nil {
-		return nil, false, fmt.Errorf("derive stake address failed: %w", err)
+		return nil, false, nil
 	}
 	if !strings.EqualFold(derivedStakeAddress, stakeOut.AddressKey) {
 		return nil, false, nil

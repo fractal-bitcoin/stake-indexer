@@ -10,8 +10,17 @@ import (
 	redis "github.com/go-redis/redis/v8"
 )
 
+func (m *Manager) DiscardRewardChanges() {
+	m.slowState = newSlowWriteState()
+	m.stakeBindingsLoadedHeight = 0
+	m.stakeAddrToIndexer = make(map[string]StakeAddressInfo)
+	m.indexerToAddrStakeAmount = make(map[string]map[string]uint64)
+	m.indexerToUserStakeAddress = make(map[string]map[string]string)
+}
+
 type slowWriteState struct {
 	hset        map[string]map[string]interface{}
+	hincrBy     map[string]map[string]int64
 	hincrByF64  map[string]map[string]float64
 	zincrBy     map[string]map[string]float64
 	incrBy      map[string]int64
@@ -22,6 +31,7 @@ type slowWriteState struct {
 func newSlowWriteState() *slowWriteState {
 	return &slowWriteState{
 		hset:        make(map[string]map[string]interface{}),
+		hincrBy:     make(map[string]map[string]int64),
 		hincrByF64:  make(map[string]map[string]float64),
 		zincrBy:     make(map[string]map[string]float64),
 		incrBy:      make(map[string]int64),
@@ -32,6 +42,7 @@ func newSlowWriteState() *slowWriteState {
 
 func (s *slowWriteState) isEmpty() bool {
 	return len(s.hset) == 0 &&
+		len(s.hincrBy) == 0 &&
 		len(s.hincrByF64) == 0 &&
 		len(s.zincrBy) == 0 &&
 		len(s.incrBy) == 0
@@ -58,6 +69,14 @@ func (m *Manager) flushBalanceChanges(finalizer func(redis.Pipeliner)) error {
 			continue
 		}
 		pipe.HSet(m.ctx, key, fields)
+	}
+
+	for key, fields := range state.hincrBy {
+		for field, delta := range fields {
+			if delta != 0 {
+				pipe.HIncrBy(m.ctx, key, field, delta)
+			}
+		}
 	}
 
 	for key, fields := range state.hincrByF64 {
@@ -90,8 +109,8 @@ func (m *Manager) flushBalanceChanges(finalizer func(redis.Pipeliner)) error {
 	}
 
 	if _, err := pipe.Exec(m.ctx); err != nil {
-		// Drop staged in-memory mutations on flush failure to avoid duplicate
-		// accumulation after retry; caller will re-run block consumption.
+		// Discard in-memory staging only; external writes may already have taken effect.
+		// The caller must stop for manual recovery rather than replay the block.
 		m.slowState = newSlowWriteState()
 		return fmt.Errorf("flush stake pending writes failed: %w", err)
 	}
@@ -147,6 +166,18 @@ func (m *Manager) stageHSet(key string, values map[string]interface{}) {
 			}
 		}
 	}
+}
+
+func (m *Manager) stageHIncrBy(key, field string, delta int64) {
+	if m == nil || m.slowState == nil || delta == 0 {
+		return
+	}
+	fields, ok := m.slowState.hincrBy[key]
+	if !ok {
+		fields = make(map[string]int64, 2)
+		m.slowState.hincrBy[key] = fields
+	}
+	fields[field] += delta
 }
 
 func (m *Manager) stageHIncrByFloat(key, field string, delta float64) {

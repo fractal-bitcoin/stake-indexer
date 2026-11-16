@@ -32,7 +32,9 @@ func ResetIndexerArtifactStage() {
 	stagedIndexerBlocks = stagedIndexerBlocks[:0]
 }
 
-func PersistIndexerBlockArtifacts(block *model.Block) error {
+// StageIndexerBlockArtifacts retains block artifacts in memory; the manager's
+// FlushIndexerBlockArtifacts persists them in the prepared-block transaction.
+func StageIndexerBlockArtifacts(block *model.Block) error {
 	if block == nil {
 		return nil
 	}
@@ -60,7 +62,15 @@ func PersistIndexerBlockArtifacts(block *model.Block) error {
 			staged.AddressDeltas[raw] = delta
 		}
 		staged.UndoNew = encodeUndoMap(block.ParseData.NewUtxoDataMap)
-		staged.UndoSpent = encodeUndoMap(block.ParseData.SpentUtxoDataMap)
+		// Outputs created and spent in this block did not exist before it.
+		// Keep them in ParseData for input lookup, but never restore them on undo.
+		spentBeforeBlock := make(map[string]*model.TxoData, len(block.ParseData.SpentUtxoDataMap))
+		for outpoint, data := range block.ParseData.SpentUtxoDataMap {
+			if data != nil && data.BlockHeight != block.Height {
+				spentBeforeBlock[outpoint] = data
+			}
+		}
+		staged.UndoSpent = encodeUndoMap(spentBeforeBlock)
 	}
 
 	stagedIndexerBlocks = append(stagedIndexerBlocks, staged)

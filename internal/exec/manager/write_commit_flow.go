@@ -34,6 +34,10 @@ func runSubmitBlocksFlow(m *Manager, startHeight, stageBlockHeight uint32) error
 		return fmt.Errorf("mark committed range failed [%d,%d]: %w", startHeight, stageBlockHeight, err)
 	}
 
+	// Pruning is maintenance after commit; failure must not replay the batch.
+	if err := pruneCommittedUndo(stageBlockHeight); err != nil {
+		logger.Log.Warn("committed undo cleanup deferred", zap.Error(err))
+	}
 	model.CleanUtxoMap()
 	logger.Log.Info("block submit done")
 	return nil
@@ -141,7 +145,7 @@ func applyRealtimeBalances(m *Manager, stageBlockHeight uint32) bool {
 	}
 
 	pipe.HSet(ctx, constant.TASK_INFO_KEYNAME, constant.TASK_BLOCK_HEIGHT, stageBlockHeight)
-	if _, err := pipe.Exec(ctx); err != nil && err != redis.Nil {
+	if _, err := pipe.Exec(ctx); err != nil {
 		logger.Log.Error("commit realtime balances failed", zap.Error(err), zap.Uint32("height", stageBlockHeight))
 		pipe.Close()
 		return false

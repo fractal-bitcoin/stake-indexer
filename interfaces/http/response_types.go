@@ -105,15 +105,33 @@ type ListUserRewardRecordsResp struct {
 }
 
 type UserRewardSummaryResp struct {
-	UserAddress          string `json:"user_address"`
-	AllocatedAmount      uint64 `json:"allocated_amount"`
-	ClaimedAmount        uint64 `json:"claimed_amount"`
-	ClaimedStakeReward   uint64 `json:"claimed_stake_reward"`
-	ClaimedIndexerReward uint64 `json:"claimed_indexer_reward"`
-	PendingClaimedAmount uint64 `json:"pending_claimed_amount"`
-	ClaimableAmount      uint64 `json:"claimable_amount"`
-	RequestedAmount      uint64 `json:"requested_amount"`
-	CanClaim             bool   `json:"can_claim"`
+	UserAddress                               string `json:"user_address"`
+	AllocatedAmount                           uint64 `json:"allocated_amount"`
+	AllocatedStakeReward                      uint64 `json:"allocated_stake_reward"`
+	AllocatedIndexerReward                    uint64 `json:"allocated_indexer_reward"`
+	AllocatedEarlySupporterReward             uint64 `json:"allocated_early_supporter_reward"`
+	AllocatedEarlySupporterStakeReward        uint64 `json:"allocated_early_supporter_stake_reward"`
+	AllocatedEarlySupporterIndexerReward      uint64 `json:"allocated_early_supporter_indexer_reward"`
+	ClaimedAmount                             uint64 `json:"claimed_amount"`
+	ClaimedStakeReward                        uint64 `json:"claimed_stake_reward"`
+	ClaimedIndexerReward                      uint64 `json:"claimed_indexer_reward"`
+	ClaimedEarlySupporterReward               uint64 `json:"claimed_early_supporter_reward"`
+	ClaimedEarlySupporterStakeReward          uint64 `json:"claimed_early_supporter_stake_reward"`
+	ClaimedEarlySupporterIndexerReward        uint64 `json:"claimed_early_supporter_indexer_reward"`
+	PendingClaimedAmount                      uint64 `json:"pending_claimed_amount"`
+	PendingClaimedStakeReward                 uint64 `json:"pending_claimed_stake_reward"`
+	PendingClaimedIndexerReward               uint64 `json:"pending_claimed_indexer_reward"`
+	PendingClaimedEarlySupporterReward        uint64 `json:"pending_claimed_early_supporter_reward"`
+	PendingClaimedEarlySupporterStakeReward   uint64 `json:"pending_claimed_early_supporter_stake_reward"`
+	PendingClaimedEarlySupporterIndexerReward uint64 `json:"pending_claimed_early_supporter_indexer_reward"`
+	ClaimableAmount                           uint64 `json:"claimable_amount"`
+	ClaimableStakeReward                      uint64 `json:"claimable_stake_reward"`
+	ClaimableIndexerReward                    uint64 `json:"claimable_indexer_reward"`
+	ClaimableEarlySupporterReward             uint64 `json:"claimable_early_supporter_reward"`
+	ClaimableEarlySupporterStakeReward        uint64 `json:"claimable_early_supporter_stake_reward"`
+	ClaimableEarlySupporterIndexerReward      uint64 `json:"claimable_early_supporter_indexer_reward"`
+	RequestedAmount                           uint64 `json:"requested_amount"`
+	CanClaim                                  bool   `json:"can_claim"`
 }
 
 type IndexerStatusResp struct {
@@ -136,6 +154,7 @@ type MempoolProtocolTxItem struct {
 	UserAddress                      string   `json:"user_address"`
 	RewardAddress                    string   `json:"reward_address"`
 	StakeAddress                     string   `json:"stake_address"`
+	RewardType                       string   `json:"reward_type"`
 	Amount                           uint64   `json:"amount"`
 	IndexRatio                       float64  `json:"index_ratio"`
 	PendingEffectiveIndexRatio       *float64 `json:"pending_effective_index_ratio,omitempty"`

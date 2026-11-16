@@ -79,6 +79,8 @@ func Init(filename string) (redis.UniversalClient, error) {
 	if useCluster {
 		rds := redis.NewClusterClient(&redis.ClusterOptions{
 			Addrs:              addrs,
+			MaxRetries:         -1,
+			MaxRedirects:       -1,
 			Password:           password,
 			DialTimeout:        dialTimeout,
 			ReadTimeout:        readTimeout,
@@ -92,6 +94,8 @@ func Init(filename string) (redis.UniversalClient, error) {
 
 	rds := redis.NewUniversalClient(&redis.UniversalOptions{
 		Addrs:              addrs,
+		MaxRetries:         -1,
+		MaxRedirects:       -1,
 		Password:           password,
 		DB:                 database,
 		DialTimeout:        dialTimeout,

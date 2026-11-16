@@ -11,7 +11,8 @@ type StakeRewardPoolLiability struct {
 	PendingClaimedAmount uint64
 }
 
-// GetStakeRewardPoolLiability loads all pool-liability components in one database snapshot.
+// GetStakeRewardPoolLiability loads all reward types, including early-supporter rewards,
+// in one database snapshot.
 func GetStakeRewardPoolLiability(ctx context.Context) (StakeRewardPoolLiability, error) {
 	if StakeDB == nil {
 		return StakeRewardPoolLiability{}, nil
@@ -23,7 +24,6 @@ SELECT
     COALESCE((
         SELECT SUM(amount)
         FROM stake_claimed_rewards
-        WHERE reward_type IN ($2, $3)
     ), 0),
     COALESCE((
         SELECT SUM(amount)
@@ -33,7 +33,7 @@ SELECT
 `
 
 	var liability StakeRewardPoolLiability
-	if err := StakeDB.QueryRowContext(ctx, sqlText, stakeMempoolClaimOp, StakeRewardTypeStake, StakeRewardTypeIndexer).Scan(
+	if err := StakeDB.QueryRowContext(ctx, sqlText, stakeMempoolClaimOp).Scan(
 		&liability.AllocatedAmount,
 		&liability.ClaimedAmount,
 		&liability.PendingClaimedAmount,

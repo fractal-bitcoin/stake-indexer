@@ -70,20 +70,7 @@ func ParseProtocolTxFromModelTx(tx *model.Tx, txIdx uint32, blockHeight int64) (
 	}
 
 	if payload, content, ok := parseFIP101ClaimRewardFromOutputs(&txSnapshot); ok {
-		event := &pgdb.FIP101InscriptionEvent{
-			TxID:               tx.TxIdHex,
-			Op:                 payloadTagToOperation(payload.Tag),
-			Height:             blockHeight,
-			InscriptionContent: content,
-			BizInvalidFlags:    0,
-			TxIdx:              txIdx,
-		}
-		populateInscriptionEvent(event, payload, "", &txSnapshot)
-		return &ParsedProtocolTx{
-			Snapshot: txSnapshot,
-			Payload:  payload,
-			Event:    event,
-		}, nil
+		return buildParsedProtocolTx(txSnapshot, payload, "", content, blockHeight), nil
 	}
 
 	payload, actorAddress, bodyCBOR, err := parseStrictFIP101InscriptionFromTx(tx)
@@ -91,21 +78,41 @@ func ParseProtocolTxFromModelTx(tx *model.Tx, txIdx uint32, blockHeight int64) (
 		return nil, err
 	}
 
+	return buildParsedProtocolTx(txSnapshot, payload, actorAddress, string(bodyCBOR), blockHeight), nil
+}
+
+// Protocol text is persisted in PostgreSQL TEXT, which cannot contain NUL.
+// Check the original bytes before any trimming, truncation, or field parsing.
+func validProtocolText(raw []byte) bool {
+	return utf8.Valid(raw) && bytes.IndexByte(raw, 0) < 0
+}
+
+func buildParsedProtocolTx(txSnapshot TxSnapshot, payload *OpReturnPayload, actorAddress, content string, blockHeight int64) *ParsedProtocolTx {
 	event := &pgdb.FIP101InscriptionEvent{
-		TxID:               tx.TxIdHex,
+		TxID:               txSnapshot.TxID,
 		Op:                 payloadTagToOperation(payload.Tag),
 		Height:             blockHeight,
-		InscriptionContent: string(bodyCBOR),
+		InscriptionContent: content,
 		BizInvalidFlags:    0,
-		TxIdx:              txIdx,
+		TxIdx:              txSnapshot.TxIdx,
 	}
 	populateInscriptionEvent(event, payload, actorAddress, &txSnapshot)
+	// Keep unsafe event fields out of both block and mempool business processing.
+	for _, text := range []string{
+		event.TxID, event.Op, event.InscriptionContent, event.IndexerID,
+		event.UserAddress, event.RewardAddress, event.StakeAddress,
+		event.IndexerName, event.ProveDataHash,
+	} {
+		if !validProtocolText([]byte(text)) {
+			return nil
+		}
+	}
 
 	return &ParsedProtocolTx{
 		Snapshot: txSnapshot,
 		Payload:  payload,
 		Event:    event,
-	}, nil
+	}
 }
 
 func populateInscriptionEvent(event *pgdb.FIP101InscriptionEvent, payload *OpReturnPayload, actorAddress string, tx *TxSnapshot) {
@@ -133,6 +140,7 @@ func populateInscriptionEvent(event *pgdb.FIP101InscriptionEvent, payload *OpRet
 	case TagPledgedReward:
 		out, ok := firstSpendableOutputFromSnapshot(tx)
 		if ok {
+			// Raw claim events identify the recipient; accounting may attribute an indexer claim to its owner.
 			event.UserAddress = strings.TrimSpace(out.AddressKey)
 			event.Amount = out.Satoshi
 		}
@@ -257,6 +265,9 @@ func opReturnSinglePushText(pkScript []byte) (string, bool) {
 	if !ok || next != len(pkScript) {
 		return "", false
 	}
+	if !validProtocolText(data) {
+		return "", false
+	}
 	return string(data), true
 }
 
@@ -321,6 +332,15 @@ func parseStrictFIP101InscriptionFromTx(tx *model.Tx) (*OpReturnPayload, string,
 		wits, _ := utils.NewTxWit(in.ScriptWitness)
 		if len(wits) < 2 {
 			continue
+		}
+		// Annex is the final witness element when its first byte is 0x50.
+		// Remove it before distinguishing key-path from script-path layout.
+		lastWitness := wits[len(wits)-1].Script
+		if len(lastWitness) > 0 && lastWitness[0] == txscript.TaprootAnnexTag {
+			wits = wits[:len(wits)-1]
+			if len(wits) < 2 {
+				continue
+			}
 		}
 		tapScript := wits[len(wits)-2].Script
 		if len(tapScript) == 0 {
@@ -410,8 +430,8 @@ func extractActorPubKeyAndAddressTypeFromTapScript(tapScript []byte) ([]byte, st
 }
 
 func ParseFIP101PayloadFromCSV(raw []byte, actorPubKey []byte, actorAddress string, actorAddressType string) (*OpReturnPayload, json.RawMessage, error) {
-	if !utf8.Valid(raw) {
-		return nil, nil, fmt.Errorf("invalid utf8 csv body")
+	if !validProtocolText(raw) {
+		return nil, nil, fmt.Errorf("csv body must be valid utf8 without NUL")
 	}
 	record, err := parseSingleCSVRecord(string(raw))
 	if err != nil {
@@ -620,6 +640,9 @@ func validateRewardAddressAndNetwork(rewardAddr string) error {
 	addr, err := btcutil.DecodeAddress(rewardAddr, &chaincfg.MainNetParams)
 	if err != nil {
 		return fmt.Errorf("invalid reward addr format")
+	}
+	if !addr.IsForNet(&chaincfg.MainNetParams) {
+		return fmt.Errorf("invalid reward addr network")
 	}
 	script, err := txscript.PayToAddrScript(addr)
 	if err != nil {

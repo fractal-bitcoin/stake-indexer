@@ -2,6 +2,7 @@ package main
 
 import (
 	"context"
+	"errors"
 	"fmt"
 	"net/http"
 	"os"
@@ -64,16 +65,34 @@ func bootstrap() error {
 	if err := pgdb.InitAll("conf/pg.yaml"); err != nil {
 		return fmt.Errorf("init pg failed: %w", err)
 	}
+	// Check before startup allocations, cache writes, or background workers can mutate data.
+	if err := pgdb.EnsureNoPreparedSyncBlocks(context.Background()); err != nil {
+		return err
+	}
 	if err := rdb.InitAll("conf/rdb_balance.yaml", "conf/rdb_utxo.yaml"); err != nil {
 		return fmt.Errorf("init redis failed: %w", err)
 	}
-	if conf.StakeRewardCfg.EnableMempoolIndexing {
-		if err := idxbootstrap.ResetMempoolSnapshotOnStartup(context.Background()); err != nil {
-			return fmt.Errorf("reset mempool snapshot on startup failed: %w", err)
-		}
+	if err := idxrollback.EnsureNoIncompleteRollback(context.Background()); err != nil {
+		return err
+	}
+	if err := entryslow.EnsureNoIncompleteRewardConsumption(context.Background()); err != nil {
+		return err
+	}
+	if count, err := idxbootstrap.SyncEarlySupporterRewardAllocations(context.Background(), conf.StakeRewardCfg.EarlySupporterRewardsFile); err != nil {
+		return fmt.Errorf("sync early supporter reward allocations failed: %w", err)
+	} else {
+		logger.Log.Info("early supporter reward allocations synced", zap.Int("count", count))
+	}
+	if err := idxbootstrap.ResetMempoolSnapshotOnStartup(context.Background()); err != nil {
+		return fmt.Errorf("reset mempool snapshot on startup failed: %w", err)
 	}
 	if err := idxbootstrap.CleanupLegacyIndexerArtifactsOnStartup(context.Background()); err != nil {
 		return fmt.Errorf("cleanup legacy indexer artifacts on startup failed: %w", err)
+	}
+	if inserted, err := idxbootstrap.SyncLegacyStakeClaimedRewards(context.Background(), conf.StakeRewardCfg.LegacyStakeClaimedRewardsFile); err != nil {
+		return fmt.Errorf("sync legacy stake claimed rewards failed: %w", err)
+	} else {
+		logger.Log.Info("legacy stake claimed rewards synced", zap.Int("inserted", inserted))
 	}
 	idxbootstrap.StartLegacyIndexerClaimRewardBackfill(context.Background(), indexer.LegacyIndexerClaimRewardFixes())
 	if err := idxbootstrap.InitIndexerStatusCache(context.Background()); err != nil {
@@ -125,6 +144,10 @@ func syncBlockIndexer() {
 
 		rolledBack, rollbackFrom, err := idxrollback.RollbackCheckWithFloor(100, indexStartHeight)
 		if err != nil {
+			if errors.Is(err, idxrollback.ErrRollbackIncomplete) {
+				logger.Log.Fatal("indexer rollback failed; manual recovery required", zap.Error(err))
+				return
+			}
 			logger.Log.Warn("syncBlockIndexer reconcile indexer recent blocks failed", zap.Error(err))
 			time.Sleep(retryInterval)
 			continue
@@ -189,32 +212,24 @@ func syncBlockIndexer() {
 			}
 		}
 		idxrollback.ResetIndexerArtifactStage()
-		_, stageBlockHeight, txCount := stakeManager.ParseLongestChain(nextHeight, currentEndBlockHeight)
-		if model.NeedStop && txCount == 0 {
-			idxrollback.ResetIndexerArtifactStage()
-			break
-		}
-		if txCount == 0 {
-			idxrollback.ResetIndexerArtifactStage()
-			time.Sleep(retryInterval)
-			continue
-		}
-		if stageBlockHeight < startHeight {
-			idxrollback.ResetIndexerArtifactStage()
-			logger.Log.Error("syncBlockIndexer stage height invalid",
-				zap.Uint32("start", startHeight),
-				zap.Uint32("stage", stageBlockHeight))
+		_, stageBlockHeight, txCount, err := stakeManager.ParseLongestChain(nextHeight, currentEndBlockHeight)
+		if err != nil {
+			logger.Log.Warn("syncBlockIndexer discarded incomplete batch", zap.Error(err))
+			if model.NeedStop {
+				break
+			}
 			time.Sleep(retryInterval)
 			continue
 		}
 
 		if err := indexer.SubmitBlocks(stakeManager, startHeight, stageBlockHeight); err != nil {
-			logger.Log.Error("syncBlockIndexer submit blocks failed",
+			// A write may already have taken effect. Exit all goroutines immediately;
+			// neither this process nor a supervisor restart may replay prepared blocks.
+			logger.Log.Fatal("block submit failed; manual recovery required",
 				zap.Error(err),
 				zap.Uint32("start", startHeight),
 				zap.Uint32("end", stageBlockHeight))
-			time.Sleep(retryInterval)
-			continue
+			return
 		}
 		if model.NeedStop {
 			break

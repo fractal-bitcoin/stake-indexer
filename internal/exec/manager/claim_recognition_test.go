@@ -1,13 +1,161 @@
 package indexer
 
 import (
+	"bytes"
+	"context"
+	"crypto/sha256"
 	"strings"
 	"testing"
 
+	"github.com/btcsuite/btcd/btcec/v2"
+	"github.com/btcsuite/btcd/btcutil"
+	"github.com/btcsuite/btcd/chaincfg"
+	"github.com/btcsuite/btcd/txscript"
+	"github.com/btcsuite/btcd/wire"
+	redis "github.com/go-redis/redis/v8"
 	"stake_indexer/conf"
 	pgdb "stake_indexer/internal/component/pg"
+	rdb "stake_indexer/internal/component/redis"
 	protocolparser "stake_indexer/internal/parser/protocol"
+	"stake_indexer/model"
 )
+
+type claimPrevoutClient struct {
+	redis.UniversalClient
+	raw []byte
+}
+
+func (c claimPrevoutClient) Get(context.Context, string) *redis.StringCmd {
+	return redis.NewStringResult(string(c.raw), nil)
+}
+
+func TestClaimSenderScriptsCheckAllMultisigKeys(t *testing.T) {
+	oldClient := rdb.RdbUtxoClient
+	t.Cleanup(func() { rdb.RdbUtxoClient = oldClient })
+	_, victimPub := btcec.PrivKeyFromBytes([]byte{1})
+	attackerKey, attackerPub := btcec.PrivKeyFromBytes([]byte{2})
+	victim, err := btcutil.NewAddressPubKey(victimPub.SerializeCompressed(), &chaincfg.MainNetParams)
+	if err != nil {
+		t.Fatal(err)
+	}
+	attacker, err := btcutil.NewAddressPubKey(attackerPub.SerializeCompressed(), &chaincfg.MainNetParams)
+	if err != nil {
+		t.Fatal(err)
+	}
+	multisig, err := txscript.MultiSigScript([]*btcutil.AddressPubKey{victim, attacker}, 1)
+	if err != nil {
+		t.Fatal(err)
+	}
+	// The mixed script can actually be spent using only the second key.
+	spend := wire.NewMsgTx(2)
+	spend.AddTxIn(&wire.TxIn{Sequence: wire.MaxTxInSequenceNum})
+	spend.AddTxOut(&wire.TxOut{Value: 900, PkScript: []byte{txscript.OP_TRUE}})
+	signature, err := txscript.RawTxInSignature(spend, 0, multisig, txscript.SigHashAll, attackerKey)
+	if err != nil {
+		t.Fatal(err)
+	}
+	spend.TxIn[0].SignatureScript, err = txscript.NewScriptBuilder().AddOp(txscript.OP_0).AddData(signature).Script()
+	if err != nil {
+		t.Fatal(err)
+	}
+	engine, err := txscript.NewEngine(multisig, spend, 0, txscript.StandardVerifyFlags, nil, nil, 1000, nil)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if err := engine.Execute(); err != nil {
+		t.Fatalf("attacker-only spend fixture must be valid: %v", err)
+	}
+
+	p2pkh, err := txscript.PayToAddrScript(victim.AddressPubKeyHash())
+	if err != nil {
+		t.Fatal(err)
+	}
+	p2shAddress, err := btcutil.NewAddressScriptHash(multisig, &chaincfg.MainNetParams)
+	if err != nil {
+		t.Fatal(err)
+	}
+	p2sh, err := txscript.PayToAddrScript(p2shAddress)
+	if err != nil {
+		t.Fatal(err)
+	}
+	witnessAddress, err := btcutil.NewAddressWitnessPubKeyHash(btcutil.Hash160(victimPub.SerializeCompressed()), &chaincfg.MainNetParams)
+	if err != nil {
+		t.Fatal(err)
+	}
+	witnessScript, err := txscript.PayToAddrScript(witnessAddress)
+	if err != nil {
+		t.Fatal(err)
+	}
+	scriptHash := sha256.Sum256(multisig)
+	p2wshAddress, err := btcutil.NewAddressWitnessScriptHash(scriptHash[:], &chaincfg.MainNetParams)
+	if err != nil {
+		t.Fatal(err)
+	}
+	p2wsh, err := txscript.PayToAddrScript(p2wshAddress)
+	if err != nil {
+		t.Fatal(err)
+	}
+	invalidKeyScript, err := txscript.NewScriptBuilder().AddOp(txscript.OP_1).AddData(victimPub.SerializeCompressed()).AddData(append([]byte{2}, bytes.Repeat([]byte{255}, 32)...)).AddOp(txscript.OP_2).AddOp(txscript.OP_CHECKMULTISIG).Script()
+	if err != nil {
+		t.Fatal(err)
+	}
+	for _, tc := range []struct {
+		name     string
+		script   []byte
+		senders  []string
+		accepted bool
+	}{
+		{"mixed multisig", multisig, []string{victim.EncodeAddress()}, false},
+		{"all trusted multisig", multisig, []string{victim.EncodeAddress(), attacker.EncodeAddress()}, true},
+		{"empty allowlist", multisig, nil, false},
+		{"invalid multisig key", invalidKeyScript, []string{victim.EncodeAddress()}, false},
+		{"P2PKH", p2pkh, []string{victim.EncodeAddress()}, true},
+		{"P2SH", p2sh, []string{p2shAddress.EncodeAddress()}, true},
+		{"P2WSH", p2wsh, []string{p2wshAddress.EncodeAddress()}, true},
+		{"P2WPKH", witnessScript, []string{witnessAddress.EncodeAddress()}, true},
+		{"empty script", nil, []string{victim.EncodeAddress()}, false},
+		{"nonstandard", []byte{txscript.OP_TRUE}, []string{victim.EncodeAddress()}, false},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			cfg := conf.DefaultConfig()
+			cfg.RewardClaimSenderAddressKeys = tc.senders
+			m := NewManager(cfg)
+			data := &model.TxoData{PkScript: tc.script, Satoshi: 1000}
+			if got := m.shouldTrackTxoData(data); got != tc.accepted {
+				t.Fatalf("tracked=%v, want %v", got, tc.accepted)
+			}
+			tx := &protocolparser.TxSnapshot{Inputs: []protocolparser.InputSnapshot{{OutpointKey: "prevout"}}, Outputs: []protocolparser.OutputSnapshot{{AddressKey: "receiver", Satoshi: 900}}}
+			m.fillTxInputAddressesFromBlock(tx, &model.Block{ParseData: &model.ProcessBlock{SpentUtxoDataMap: map[string]*model.TxoData{"prevout": data}}})
+			payload := &protocolparser.OpReturnPayload{Tag: protocolparser.TagPledgedReward}
+			claim, err := m.buildStakeClaimedReward(100, tx, payload)
+			if err != nil || (claim != nil) != tc.accepted {
+				t.Fatalf("block claim=%v err=%v, accepted=%v", claim, err, tc.accepted)
+			}
+			buf, _ := data.Marshal(data.MakeMarshalBuf())
+			rdb.RdbUtxoClient = claimPrevoutClient{raw: buf}
+			mempoolTx := &protocolparser.TxSnapshot{Inputs: []protocolparser.InputSnapshot{{InputIdx: 0}}, Outputs: tx.Outputs}
+			rawTx := &model.Tx{TxIns: []*model.TxIn{{InputOutpointKey: "prevout"}}}
+			for attempt := 0; attempt < 2; attempt++ {
+				m.fillTxInputAddressesFromMempoolTx(mempoolTx, rawTx)
+				claim, err := m.buildStakeClaimedReward(100, mempoolTx, payload)
+				if err != nil || (claim != nil) != tc.accepted {
+					t.Fatalf("mempool claim=%v err=%v, accepted=%v", claim, err, tc.accepted)
+				}
+				if !tc.accepted && len(m.mempoolOutpointCache) != 0 {
+					t.Fatal("rejected prevout entered address cache")
+				}
+			}
+			// An unrelated input must not invalidate another legitimate sender input.
+			if !tc.accepted {
+				m.cfg.RewardClaimSenderAddressKeys = []string{victim.EncodeAddress()}
+				tx.Inputs = append(tx.Inputs, protocolparser.InputSnapshot{AddressKey: victim.EncodeAddress()})
+				if !m.hasRewardClaimSenderInput(tx) {
+					t.Fatal("unrelated input rejected legitimate sender input")
+				}
+			}
+		})
+	}
+}
 
 const claimSenderAddress = "reward-claim-sender-address"
 

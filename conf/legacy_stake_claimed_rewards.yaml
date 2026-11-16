@@ -1,0 +1,143 @@
+# Confirmed historical stake payouts missed by early protocol recognition.
+# Loaded only at startup, regardless of the current sync height. Amounts are in satoshis.
+legacy_stake_claimed_rewards:
+  - txid: "1150631e24c8b186fe58b9208c2c9b962933eac003f02f0da44615a3778f71ee"
+    user_address: "bc1qtw57e7uut2g2t2lpfmxwaakjey3nugxk3dxl9v"
+    indexer_id: ""
+    reward_type: stake
+    amount: 100790141
+    height: 1784541
+    tx_idx: 9
+  - txid: "195f7702e1f7ba95925960c51a24ca2ea8e9c63b331952cd4f1eb41eaeccbc54"
+    user_address: "bc1ql84gwvlu047hanu38sjpxyrxql0rwnr3p9svk8"
+    indexer_id: ""
+    reward_type: stake
+    amount: 299880142
+    height: 1784436
+    tx_idx: 859
+  - txid: "22c938e97c387cb2ca373645c555e392c816163892821d7b16bc92d603d8ddb5"
+    user_address: "bc1qkjl0hudejg6h0x428gjcwrx6ku4gz0fg3ed0y4"
+    indexer_id: ""
+    reward_type: stake
+    amount: 5022378
+    height: 1784532
+    tx_idx: 581
+  - txid: "52fa0eb4f5952f025d480467a86acbf9ed519d4183acecb53a00dab5b626ba54"
+    user_address: "bc1q5sh3mfwad3afr8hnqm8scr97uyxwmq2kakyat4"
+    indexer_id: ""
+    reward_type: stake
+    amount: 39781218
+    height: 1784532
+    tx_idx: 578
+  - txid: "586ad91ae145df403e9a3c95bc239fdfeeb3c27cea07b031660274e0d6e287e8"
+    user_address: "bc1qqdu2zvc298cyluxdzuh45g882gf4y2cx8sfe2j"
+    indexer_id: ""
+    reward_type: stake
+    amount: 39781218
+    height: 1784535
+    tx_idx: 636
+  - txid: "5e8b81f472e40ac34e9bdf4a64a7066f6cd05f336b1a14c75563dcf74cdbf1b8"
+    user_address: "bc1qs7l66hl0lg6p06a04xx3jce9rn9lwn29ryzhx9"
+    indexer_id: ""
+    reward_type: stake
+    amount: 39781218
+    height: 1784535
+    tx_idx: 635
+  - txid: "5f6106ec8fc97dbcc3c6582f5ce8cbbb65b41449abb9dae70b25f778fbafec15"
+    user_address: "bc1q0stptgk8tydk06geavqgsl7xz5t526ycukharm"
+    indexer_id: ""
+    reward_type: stake
+    amount: 34808566
+    height: 1784532
+    tx_idx: 575
+  - txid: "6cdab970e2a4edccc6a0046437a72a0551312d558e8ea287ae6795111efe94de"
+    user_address: "bc1qcve5qyycmtupm227lvp0djwa68tv6xnrcyjve8"
+    indexer_id: ""
+    reward_type: stake
+    amount: 34808566
+    height: 1784532
+    tx_idx: 583
+  - txid: "75e31129df0157bc3085ccd738103e5104b58527f027985c26e0045896d90265"
+    user_address: "bc1q275dkfhhr568crdzugxwvashksacug28xug7n0"
+    indexer_id: ""
+    reward_type: stake
+    amount: 39781218
+    height: 1784532
+    tx_idx: 579
+  - txid: "762bdd02e4f7875e124eef43cb445c27d603568603dd7e874bad8718abee34cc"
+    user_address: "bc1qcges4wvep00aq30hphxkc6gsnnjay4kyd3j78p"
+    indexer_id: ""
+    reward_type: stake
+    amount: 29835918
+    height: 1784532
+    tx_idx: 582
+  - txid: "7961cda5b15ab4d7533b867db5f2e956d794fbb62beaee14951b4ab7f382661b"
+    user_address: "bc1qxj57nyvcjzzvht9508dxcn0c8tsvvk9k4khtfq"
+    indexer_id: ""
+    reward_type: stake
+    amount: 39781218
+    height: 1784532
+    tx_idx: 576
+  - txid: "8454d5be798ac16007342fc9d6539797e051fad7570184a6f9daba0908a06885"
+    user_address: "bc1qpr249uju3d2pjpgpkm5pd9wgdzkm4grak64892"
+    indexer_id: ""
+    reward_type: stake
+    amount: 4980071
+    height: 1784530
+    tx_idx: 233
+  - txid: "866b92064f5e9e697c87de43763ea83f719f346c99124639ef3a84a0044bae86"
+    user_address: "bc1qlr2jtmydq4m9j4eyg3rddh63q9qr7fy9jph2wa"
+    indexer_id: ""
+    reward_type: stake
+    amount: 34808566
+    height: 1784532
+    tx_idx: 580
+  - txid: "9ffa15f0f208723d85f09f6c1466210ffccbec36015ff24b2bde76ca662a0849"
+    user_address: "bc1qr4adm8wnae6j56gltj48cl9pw9n6r4tutkwwsf"
+    indexer_id: ""
+    reward_type: stake
+    amount: 34808566
+    height: 1784532
+    tx_idx: 577
+  - txid: "c4873c6dfa618d7ae6e04cd14cf8277ed8163382839930a3220589ab322a3335"
+    user_address: "bc1q3mv53cnt6z78dewpy36fv4l2487q33phhpnkcm"
+    indexer_id: ""
+    reward_type: stake
+    amount: 985617063
+    height: 1784529
+    tx_idx: 20
+  - txid: "c78ddb72fa6964d4aa97ceb8c6339dfac17faa4cb2ab47882c8ee25efd7529a1"
+    user_address: "bc1prgqydh3h2622g87u4f26t59czzy63e79qw7rsmflazptl8n37r8sy7kv80"
+    indexer_id: ""
+    reward_type: stake
+    amount: 4494290224
+    height: 1784452
+    tx_idx: 176
+  - txid: "f1928a720b34b40eb0fa484047afb7c41680cd9630a5f22cdbf13b22e9dee4e9"
+    user_address: "bc1qcjczkpjl58700hua4a6e3w9x6fm94vj8rhhjwv"
+    indexer_id: ""
+    reward_type: stake
+    amount: 34808566
+    height: 1784532
+    tx_idx: 584
+  - txid: "f7447914ef59bf59a20e7a17d0c1879e1a4112eb807156bf24a9330987a2b265"
+    user_address: "bc1qa5sudzak3zvtmly2env9m2ngn8m56xkhm3nv83"
+    indexer_id: ""
+    reward_type: stake
+    amount: 43955427
+    height: 1784535
+    tx_idx: 634
+  - txid: "f9482193a5ee0c4aa3ae04cb06485946d5f665feba229f009e8e787746a016e6"
+    user_address: "bc1qxph7nf7hrrdvs0s2p7la5rka4xjmkyxf3l7puk"
+    indexer_id: ""
+    reward_type: stake
+    amount: 5069569
+    height: 1784481
+    tx_idx: 692
+  - txid: "fb2ffcc2e471d98efbf20c6e52b63c4249915423ac603c3b3f4ae2580715fced"
+    user_address: "bc1p096wd2e03q99ey3evtnsp0tnln63vmm208km7el8e35e7gkz2yysjzex2d"
+    indexer_id: ""
+    reward_type: stake
+    amount: 89579
+    height: 1784166
+    tx_idx: 11

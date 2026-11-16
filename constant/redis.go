@@ -35,6 +35,7 @@ const (
 
 	// Stake-related redis keys.
 	REDIS_STAKE_INDEXER_INFO_PREFIX                                   = "s:indexer:info:"
+	REDIS_INDEXER_ROLLBACK_MARKER_KEY                                 = "si:rollback:in_progress"
 	REDIS_STAKE_INDEXER_RATIO_SNAPSHOT_KEY                            = "s:indexer:ratio:snapshot"
 	REDIS_STAKE_INDEXER_DELAYED_COMMISSION_KEY                        = "s:indexer:delayed_commission"
 	REDIS_STAKE_INDEXER_RATIO_SNAPSHOT_DELAYED_COMMISSION_KEY         = "s:indexer:ratio:snapshot:delayed_commission"

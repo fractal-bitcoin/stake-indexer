@@ -5,6 +5,8 @@ import (
 	"database/sql"
 	"fmt"
 	"math"
+
+	"stake_indexer/utils"
 )
 
 type StakeAllocatedReward struct {
@@ -26,10 +28,11 @@ type StakeAllocatedReward struct {
 }
 
 const (
-	StakeRewardTypeStake                       = "stake"
-	StakeRewardTypeIndexer                     = "indexer"
-	StakeRewardTypeEarlySupporterRewardStake   = "early_supporter_reward_stake"
-	StakeRewardTypeEarlySupporterRewardIndexer = "early_supporter_reward_indexer"
+	StakeRewardTypeStake                              = "stake"
+	StakeRewardTypeIndexer                            = "indexer"
+	StakeRewardTypeEarlySupporterRewardStake          = "early_supporter_reward_stake"
+	StakeRewardTypeEarlySupporterRewardIndexer        = "early_supporter_reward_indexer"
+	EarlySupporterRewardAllocationHeight       uint32 = 0
 )
 
 func IsStandardClaimRewardType(rewardType string) bool {
@@ -175,21 +178,25 @@ func CountStakeAllocatedRewardsByUserAddress(ctx context.Context, userAddress st
 	return count, nil
 }
 
-func GetLatestStakeAllocatedRewardHeight(ctx context.Context) (uint32, bool, error) {
+// GetLatestStakeAllocatedRewardStatus restores the live allocation amount using
+// the release percentage persisted with the latest reward.
+func GetLatestStakeAllocatedRewardStatus(ctx context.Context, truncationHeight uint32) (uint32, uint64, error) {
 	if StakeDB == nil {
-		return 0, false, nil
+		return 0, 0, nil
 	}
 
-	const sqlText = `SELECT height FROM stake_allocated_rewards ORDER BY height DESC, id DESC LIMIT 1`
+	const sqlText = `SELECT height, block_reward_amount, release_percent FROM stake_allocated_rewards ORDER BY height DESC, id DESC LIMIT 1`
 	var height uint32
-	err := StakeDB.QueryRowContext(ctx, sqlText).Scan(&height)
+	var blockReward uint64
+	var releasePercent float64
+	err := StakeDB.QueryRowContext(ctx, sqlText).Scan(&height, &blockReward, &releasePercent)
 	if err == sql.ErrNoRows {
-		return 0, false, nil
+		return 0, 0, nil
 	}
 	if err != nil {
-		return 0, false, fmt.Errorf("query latest stake allocated reward height failed: %w", err)
+		return 0, 0, fmt.Errorf("query latest stake allocated reward status failed: %w", err)
 	}
-	return height, true, nil
+	return height, utils.QuantizeReward(float64(blockReward)*releasePercent/100.0, height >= truncationHeight), nil
 }
 
 func UpsertStakeAllocatedReward(ctx context.Context, item StakeAllocatedReward) error {
@@ -225,6 +232,43 @@ func UpsertStakeAllocatedRewardBatch(ctx context.Context, items []StakeAllocated
 
 	if err := tx.Commit(); err != nil {
 		return fmt.Errorf("commit upsert stake allocated rewards tx failed: %w", err)
+	}
+	return nil
+}
+
+// ReplaceEarlySupporterAllocatedRewards atomically replaces static campaign allocations.
+func ReplaceEarlySupporterAllocatedRewards(ctx context.Context, items []StakeAllocatedReward) error {
+	if StakeDB == nil {
+		return nil
+	}
+
+	tx, err := StakeDB.BeginTx(ctx, nil)
+	if err != nil {
+		return fmt.Errorf("begin replace early supporter allocated rewards tx failed: %w", err)
+	}
+	defer tx.Rollback()
+
+	const deleteSQL = `
+DELETE FROM stake_allocated_rewards
+WHERE height = $1 AND reward_type IN ($2, $3)`
+	if _, err := tx.ExecContext(
+		ctx,
+		deleteSQL,
+		EarlySupporterRewardAllocationHeight,
+		StakeRewardTypeEarlySupporterRewardStake,
+		StakeRewardTypeEarlySupporterRewardIndexer,
+	); err != nil {
+		return fmt.Errorf("delete early supporter allocated rewards failed: %w", err)
+	}
+
+	for _, item := range items {
+		if err := upsertStakeAllocatedReward(ctx, tx, item); err != nil {
+			return err
+		}
+	}
+
+	if err := tx.Commit(); err != nil {
+		return fmt.Errorf("commit replace early supporter allocated rewards tx failed: %w", err)
 	}
 	return nil
 }

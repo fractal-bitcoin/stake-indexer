@@ -25,28 +25,30 @@ type IndexerAllowlistWindow struct {
 }
 
 type StakeRewardConfigInfo struct {
-	RetryInterval                uint32
-	LoopInterval                 uint32
-	BatchBlockCount              uint32
-	SlowLagBlocks                uint32
-	ProofWindow                  uint32
-	DelaySubmitTriggerBlocks     uint32
-	DelaySubmitStage2StepBlocks  uint32
-	DelaySubmitStage2StepPercent uint64
-	DelaySubmitStage3Blocks      []uint32
-	CommissionActivationBlocks   uint32
-	Stage2StartHeight            uint32
-	Stage3StartHeight            uint32
-	EnableMempoolIndexing        bool
-	IndexStartHeight             uint32
-	StartRewardHeight            uint32
-	StateAPIBaseURL              string
-	StateAPIAuth                 string
-	StateAPITimeout              time.Duration
-	RewardClaimSenderAddressKeys []string
-	FixLegacyIndexerClaimRewards bool
-	IndexerAllowlistWindows      []IndexerAllowlistWindow
-	RewardReleaseTiers           []RewardReleaseTier
+	RetryInterval                 uint32
+	LoopInterval                  uint32
+	BatchBlockCount               uint32
+	SlowLagBlocks                 uint32
+	ProofWindow                   uint32
+	DelaySubmitTriggerBlocks      uint32
+	DelaySubmitStage2StepBlocks   uint32
+	DelaySubmitStage2StepPercent  uint64
+	DelaySubmitStage3Blocks       []uint32
+	CommissionActivationBlocks    uint32
+	Stage2StartHeight             uint32
+	Stage3StartHeight             uint32
+	EnableMempoolIndexing         bool
+	IndexStartHeight              uint32
+	StartRewardHeight             uint32
+	StateAPIBaseURL               string
+	StateAPIAuth                  string
+	StateAPITimeout               time.Duration
+	EarlySupporterRewardsFile     string
+	LegacyStakeClaimedRewardsFile string
+	RewardClaimSenderAddressKeys  []string
+	FixLegacyIndexerClaimRewards  bool
+	IndexerAllowlistWindows       []IndexerAllowlistWindow
+	RewardReleaseTiers            []RewardReleaseTier
 }
 
 var (
@@ -73,23 +75,27 @@ func defaultRewardReleaseTiers() []RewardReleaseTier {
 
 func DefaultConfig() StakeRewardConfigInfo {
 	return StakeRewardConfigInfo{
-		BatchBlockCount:              500,
-		SlowLagBlocks:                20160,
-		ProofWindow:                  20160,
-		DelaySubmitTriggerBlocks:     120,
-		DelaySubmitStage2StepBlocks:  100,
-		DelaySubmitStage2StepPercent: 10,
-		DelaySubmitStage3Blocks:      defaultDelaySubmitStage3Blocks(),
-		CommissionActivationBlocks:   20160,
-		Stage2StartHeight:            1824480,
-		Stage3StartHeight:            1925280,
-		IndexStartHeight:             1760000,
-		StartRewardHeight:            1764000,
-		StateAPITimeout:              5 * time.Second,
-		RewardClaimSenderAddressKeys: nil,
-		FixLegacyIndexerClaimRewards: true,
-		IndexerAllowlistWindows:      nil,
-		RewardReleaseTiers:           defaultRewardReleaseTiers(),
+		RetryInterval:                 10,
+		LoopInterval:                  10,
+		BatchBlockCount:               500,
+		SlowLagBlocks:                 20160,
+		ProofWindow:                   20160,
+		DelaySubmitTriggerBlocks:      120,
+		DelaySubmitStage2StepBlocks:   100,
+		DelaySubmitStage2StepPercent:  10,
+		DelaySubmitStage3Blocks:       defaultDelaySubmitStage3Blocks(),
+		CommissionActivationBlocks:    20160,
+		Stage2StartHeight:             1824480,
+		Stage3StartHeight:             1925280,
+		IndexStartHeight:              1760000,
+		StartRewardHeight:             1764000,
+		StateAPITimeout:               5 * time.Second,
+		EarlySupporterRewardsFile:     "conf/early_supporter_rewards.yaml",
+		LegacyStakeClaimedRewardsFile: "conf/legacy_stake_claimed_rewards.yaml",
+		RewardClaimSenderAddressKeys:  nil,
+		FixLegacyIndexerClaimRewards:  true,
+		IndexerAllowlistWindows:       nil,
+		RewardReleaseTiers:            defaultRewardReleaseTiers(),
 	}
 }
 
@@ -162,6 +168,12 @@ func Load(configFile string) (StakeRewardConfigInfo, error) {
 	cfg.StateAPIAuth = strings.TrimSpace(vp.GetString("state_api_auth"))
 	if timeout := vp.GetDuration("state_api_timeout"); timeout > 0 {
 		cfg.StateAPITimeout = timeout
+	}
+	if rewardsFile := strings.TrimSpace(vp.GetString("early_supporter_rewards_file")); rewardsFile != "" {
+		cfg.EarlySupporterRewardsFile = rewardsFile
+	}
+	if rewardsFile := strings.TrimSpace(vp.GetString("legacy_stake_claimed_rewards_file")); rewardsFile != "" {
+		cfg.LegacyStakeClaimedRewardsFile = rewardsFile
 	}
 	cfg.RewardClaimSenderAddressKeys = normalizeStringSlice(vp.GetStringSlice("reward_claim_sender_address_keys"))
 	if vp.IsSet("fix_legacy_indexer_claim_rewards") {

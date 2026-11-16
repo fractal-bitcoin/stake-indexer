@@ -2,8 +2,6 @@ package indexer
 
 import (
 	"fmt"
-	"math"
-	"strconv"
 	"strings"
 
 	"stake_indexer/conf"
@@ -14,6 +12,7 @@ import (
 	rdb "stake_indexer/internal/component/redis"
 	"stake_indexer/internal/component/stateapi"
 	protocolparser "stake_indexer/internal/parser/protocol"
+	"stake_indexer/utils"
 
 	redis "github.com/go-redis/redis/v8"
 	"go.uber.org/zap"
@@ -25,7 +24,6 @@ const (
 	stakeStatusPendingRewardTotalAmount  = "pending_reward_total_amount"
 )
 const (
-	rewardTruncationEpsilon              = 1e-9
 	delaySubmitStage1StakePercent uint64 = 95
 )
 
@@ -175,7 +173,7 @@ func (m *Manager) handleBlockReward(block *protocolparser.BlockSnapshot) error {
 		stakeStatusRewardReleasePercentField: releasePercent,
 	})
 
-	unlockedRewardAmount := quantizeReward(float64(rewardAmount)*releasePercent/100.0, useTruncation)
+	unlockedRewardAmount := utils.QuantizeReward(float64(rewardAmount)*releasePercent/100.0, useTruncation)
 	if unlockedRewardAmount == 0 {
 		return nil
 	}
@@ -192,14 +190,14 @@ func (m *Manager) handleBlockReward(block *protocolparser.BlockSnapshot) error {
 
 	for indexerID, weights := range indexerStakeTotal {
 		firstLayerRewardPercent := float64(weights.effective) / float64(totalEffectiveStake)
-		firstLayerReward := quantizeReward(float64(unlockedRewardAmount)*firstLayerRewardPercent, useTruncation)
+		firstLayerReward := utils.QuantizeReward(float64(unlockedRewardAmount)*firstLayerRewardPercent, useTruncation)
 
 		indexerRatio, err := m.getIndexerSnapshotRatio(block.Height, indexerID)
 		if err != nil {
 			return err
 		}
 
-		indexerReward := quantizeReward(float64(firstLayerReward)*indexerRatio, useTruncation)
+		indexerReward := utils.QuantizeReward(float64(firstLayerReward)*indexerRatio, useTruncation)
 		if indexerReward > firstLayerReward {
 			indexerReward = firstLayerReward
 		}
@@ -214,7 +212,6 @@ func (m *Manager) handleBlockReward(block *protocolparser.BlockSnapshot) error {
 			zap.Uint64("address_reward_pool", addressRewardPool),
 		)
 
-		m.stageHIncrByFloat(m.getIndexerInfoKey(indexerID), m.indexerRewardTotalField(), float64(firstLayerReward))
 		m.stageHIncrByFloat(m.getIndexerInfoKey(indexerID), m.indexerSelfRewardTotalField(), float64(indexerReward))
 		if indexerReward > 0 {
 			userAddress, err := m.getIndexerUserAddress(indexerID)
@@ -250,7 +247,7 @@ func (m *Manager) handleBlockReward(block *protocolparser.BlockSnapshot) error {
 				continue
 			}
 			addressRewardPercent := float64(stakeAmount) / float64(weights.raw)
-			reward := quantizeReward(float64(addressRewardPool)*addressRewardPercent, useTruncation)
+			reward := utils.QuantizeReward(float64(addressRewardPool)*addressRewardPercent, useTruncation)
 			if reward == 0 {
 				continue
 			}
@@ -282,6 +279,10 @@ func (m *Manager) handleBlockReward(block *protocolparser.BlockSnapshot) error {
 	}
 
 	if len(allocatedRewards) > 0 {
+		// Both modes count actual reward rows, excluding undistributed rounding remainders.
+		for _, item := range allocatedRewards {
+			m.stageHIncrByFloat(m.getIndexerInfoKey(item.IndexerID), m.indexerRewardTotalField(), float64(item.AllocateAmount))
+		}
 		if m.pendingRewardMode {
 			existingPendingItems, err := pgdb.ListStakePendingRewardsByHeight(m.ctx, block.Height)
 			if err != nil {
@@ -320,15 +321,10 @@ func (m *Manager) handleBlockReward(block *protocolparser.BlockSnapshot) error {
 			if err := pgdb.UpsertStakePendingRewardBatch(m.ctx, pendingRewards); err != nil {
 				return fmt.Errorf("upsert stake pending rewards failed: %w", err)
 			}
-			currentPendingTotal := m.resolvePendingRewardTotalAmount()
-			if existingTotalPendingAmount >= currentPendingTotal {
-				currentPendingTotal = 0
-			} else {
-				currentPendingTotal -= existingTotalPendingAmount
-			}
+			m.stageHIncrBy(constant.GetStakeIndexerStatusKey(), stakeStatusPendingRewardTotalAmount,
+				int64(totalPendingAmount)-int64(existingTotalPendingAmount))
 			m.stageHSet(constant.GetStakeIndexerStatusKey(), map[string]interface{}{
-				stakeStatusPendingRewardSyncHeight:  block.Height,
-				stakeStatusPendingRewardTotalAmount: currentPendingTotal + totalPendingAmount,
+				stakeStatusPendingRewardSyncHeight: block.Height,
 			})
 			return nil
 		}
@@ -451,21 +447,6 @@ func (m *Manager) indexerSelfRewardTotalField() string {
 	return "self_reward_total"
 }
 
-func (m *Manager) resolvePendingRewardTotalAmount() uint64 {
-	if m == nil {
-		return 0
-	}
-	raw, err := rdb.RdbBalanceClient.HGet(m.ctx, constant.GetStakeIndexerStatusKey(), stakeStatusPendingRewardTotalAmount).Result()
-	if err != nil {
-		return 0
-	}
-	value, err := strconv.ParseUint(strings.TrimSpace(raw), 10, 64)
-	if err != nil {
-		return 0
-	}
-	return value
-}
-
 func (m *Manager) subtractPendingRewardByHeight(height uint32) error {
 	if m == nil {
 		return nil
@@ -495,15 +476,7 @@ func (m *Manager) subtractPendingRewardByHeight(height uint32) error {
 		m.stageIncrBy(constant.GetPendingStakeRewardsTotalKey(item.UserAddress), -int64(item.PendingAmount))
 	}
 
-	currentPendingTotal := m.resolvePendingRewardTotalAmount()
-	if totalPendingAmount >= currentPendingTotal {
-		currentPendingTotal = 0
-	} else {
-		currentPendingTotal -= totalPendingAmount
-	}
-	m.stageHSet(constant.GetStakeIndexerStatusKey(), map[string]interface{}{
-		stakeStatusPendingRewardTotalAmount: currentPendingTotal,
-	})
+	m.stageHIncrBy(constant.GetStakeIndexerStatusKey(), stakeStatusPendingRewardTotalAmount, -int64(totalPendingAmount))
 
 	if err := pgdb.DeleteStakePendingRewardsByHeight(m.ctx, height); err != nil {
 		return err
@@ -535,47 +508,8 @@ func (m *Manager) getStakeAddressByIndexerAndUser(indexerID, userAddress string)
 	return ""
 }
 
-func (m *Manager) getIndexerLatestRatio(height uint32, indexerID string) (float64, error) {
-	infoKey := m.getIndexerInfoKey(indexerID)
-	delayedKey := m.getIndexerInfoDelayedCommissionKey()
-	if height > 0 {
-		if err := m.stageCommissionRatioForHeight(
-			height,
-			indexerID,
-			delayedKey,
-			infoKey,
-			"index_ratio",
-		); err != nil {
-			return 0, err
-		}
-	}
-	if ratio, ok := m.getCachedIndexerRatio(indexerID); ok {
-		return ratio, nil
-	}
-
-	values, err := rdb.RdbBalanceClient.HMGet(m.ctx, infoKey, "index_ratio").Result()
-	if err != nil {
-		return 0, fmt.Errorf("load indexer ratio failed: %w", err)
-	}
-	for _, value := range values {
-		strValue, ok := value.(string)
-		if !ok {
-			continue
-		}
-		ratio, ok := protocolparser.ParseRatio(strValue)
-		if ok {
-			return ratio, nil
-		}
-	}
-
-	reg, err := pgdb.GetStakeIndexerRegisterByID(m.ctx, indexerID)
-	if err != nil {
-		return 0, fmt.Errorf("load indexer ratio from pg failed: %w", err)
-	}
-	if reg != nil {
-		return reg.IndexRatio, nil
-	}
-	return 0, nil
+func (m *Manager) getIndexerRatioAtHeight(height uint32, indexerID string) (float64, error) {
+	return pgdb.GetIndexerRatioAtHeight(m.ctx, indexerID, height, conf.StakeRewardCfg.CommissionActivationBlocks)
 }
 
 func (m *Manager) getIndexerSnapshotRatio(height uint32, indexerID string) (float64, error) {
@@ -601,22 +535,7 @@ func (m *Manager) getIndexerSnapshotRatio(height uint32, indexerID string) (floa
 		return ratio, nil
 	}
 
-	return m.getIndexerLatestRatio(height, indexerID)
-}
-
-func (m *Manager) getIndexerRewardAddress(indexerID string) (string, error) {
-	if indexerID == "" {
-		return "", nil
-	}
-
-	reg, err := pgdb.GetStakeIndexerRegisterByID(m.ctx, indexerID)
-	if err != nil {
-		return "", fmt.Errorf("load indexer reward address from pg failed: %w", err)
-	}
-	if reg == nil {
-		return "", nil
-	}
-	return strings.TrimSpace(reg.RewardAddress), nil
+	return m.getIndexerRatioAtHeight(height, indexerID)
 }
 
 func (m *Manager) getIndexerUserAddress(indexerID string) (string, error) {
@@ -713,16 +632,6 @@ func resolveStage3DelaySubmitStakePercent(delayedBlocks uint32) uint64 {
 		}
 	}
 	return 0
-}
-
-func quantizeReward(value float64, useTruncation bool) uint64 {
-	if value <= 0 {
-		return 0
-	}
-	if useTruncation {
-		return uint64(math.Floor(value + rewardTruncationEpsilon))
-	}
-	return uint64(math.Round(value))
 }
 
 func (m *Manager) resolveProofHashInputs(height uint32) (string, string, error) {

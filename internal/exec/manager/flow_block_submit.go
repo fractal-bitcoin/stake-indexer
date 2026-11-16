@@ -3,21 +3,20 @@ package indexer
 import (
 	"context"
 	"stake_indexer/constant"
-	"stake_indexer/internal/exec/manager/parallel"
-	rollbackpkg "stake_indexer/internal/entry/rollback"
 	"stake_indexer/internal/component/log"
 	"stake_indexer/internal/component/redis"
+	rollbackpkg "stake_indexer/internal/entry/rollback"
+	"stake_indexer/internal/exec/manager/parallel"
 	"stake_indexer/model"
 	"sync"
 	"sync/atomic"
 
-	redis "github.com/go-redis/redis/v8"
 	"go.uber.org/zap"
 )
 
 var ctx = context.Background()
 
-// ParseBlockParallel parses tx and prepares UTXO maps.
+// ParseBlockParallel prepares per-block UTXO maps from parsed transactions.
 func ParseBlockParallel(block *model.Block) {
 	for txIdx, tx := range block.Txs {
 		isCoinbase := txIdx == 0
@@ -30,7 +29,7 @@ func ParseBlockParallel(block *model.Block) {
 
 // ParseBlockSerialStart runs serial steps that depend on UTXO data.
 func ParseBlockSerialStart(m *Manager, block *model.Block) {
-	valid := parseGetSpentStakeUtxoData(block.ParseData, m.shouldTrackStakeAddress)
+	valid := m.parseGetSpentStakeUtxoData(block.ParseData)
 	if !valid {
 		model.NeedStop = true
 		return
@@ -38,14 +37,14 @@ func ParseBlockSerialStart(m *Manager, block *model.Block) {
 }
 
 func ParseBlockSerialFinalize(m *Manager, block *model.Block) {
-	updateStakeUtxoInMap(block.ParseData, m.shouldTrackStakeAddress)
-	if err := rollbackpkg.PersistIndexerBlockArtifacts(block); err != nil {
-		logger.Log.Error("persist indexer block artifacts failed", zap.Error(err), zap.Uint32("height", block.Height))
+	m.updateStakeUtxoInMap(block.ParseData)
+	if err := rollbackpkg.StageIndexerBlockArtifacts(block); err != nil {
+		logger.Log.Error("stage indexer block artifacts failed", zap.Error(err), zap.Uint32("height", block.Height))
 		panic(err)
 	}
 }
 
-// ParseBlockParallelEnd runs final block/tx related writes.
+// ParseBlockParallelEnd releases parsed block data after serial finalization.
 func ParseBlockParallelEnd(block *model.Block) {
 	block.Txs = nil
 	block.ParseData = nil
@@ -82,7 +81,7 @@ func updateUtxoInPikaDel(utxoToRemove map[string]struct{}) bool {
 			pipe.Del(ctx, constant.GetUtxoKey(outpointKey))
 			n++
 		}
-		if _, err := pipe.Exec(ctx); err != nil && err != redis.Nil {
+		if _, err := pipe.Exec(ctx); err != nil {
 			logger.Log.Error("pika delete exec failed", zap.Error(err))
 			pipe.Close()
 			return false
@@ -144,7 +143,7 @@ func updateUtxoInPikaAdd(utxoToRestore map[string]*model.TxoData) bool {
 						break
 					}
 				}
-				if _, err := pikaPipe.Exec(ctx); err != nil && err != redis.Nil {
+				if _, err := pikaPipe.Exec(ctx); err != nil {
 					logger.Log.Error("pika utxo exec failed", zap.Error(err))
 					model.NeedStop = true
 					hasExecErr.Store(true)
@@ -167,5 +166,3 @@ func updateUtxoInPikaAdd(utxoToRestore map[string]*model.TxoData) bool {
 	logger.Log.Info("UpdateUtxoInPikaAdd finished")
 	return true
 }
-
-

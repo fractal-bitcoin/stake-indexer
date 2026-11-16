@@ -5,11 +5,24 @@ import (
 	"encoding/binary"
 	"encoding/hex"
 	"fmt"
+	"math"
 	"stake_indexer/model"
 
 	"github.com/btcsuite/btcd/chaincfg"
 	"github.com/btcsuite/btcd/txscript"
 )
+
+// QuantizeReward rounds to the nearest unit before stage 2, or truncates with
+// a small epsilon to compensate for floating-point error from stage 2 onward.
+func QuantizeReward(value float64, useTruncation bool) uint64 {
+	if value <= 0 {
+		return 0
+	}
+	if useTruncation {
+		return uint64(math.Floor(value + 1e-9))
+	}
+	return uint64(math.Round(value))
+}
 
 func DecodeVarIntForBlock(raw []byte) (cnt uint, cnt_size uint) {
 	if raw[0] < 0xfd {

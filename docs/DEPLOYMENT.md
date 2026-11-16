@@ -19,7 +19,7 @@ At startup, the service:
 4. initializes the external state API client
 5. initializes PostgreSQL and creates required schema objects
 6. initializes Redis clients
-7. resets mempool snapshot state
+7. resets PostgreSQL and Redis mempool snapshot state regardless of `enable_mempool_indexing`; reset failures abort startup
 8. initializes cached status state
 9. starts the HTTP server
 10. starts block sync and reward sync loops
@@ -77,6 +77,7 @@ Primary runtime settings include:
 - `state_api_base_url`
 - `state_api_auth`
 - `state_api_timeout`
+- `early_supporter_rewards_file`
 - `reward_claim_sender_address_keys`
 - `indexer_allowlist_windows`
 - `reward_release_tiers`
@@ -322,3 +323,13 @@ Current runtime behavior includes:
 - PostgreSQL schema initialization runs at startup
 - block and mempool processing depend on Bitcoin RPC
 - reward allocation depends on the external state API
+
+### Block submission failures
+
+A failed `SubmitBlocks` exits the whole process with a nonzero status, stopping background tasks and preventing another parse/submit cycle. Redis command and pipeline retries are disabled; cluster redirects also surface as failures.
+
+Existing `sync_blocks.state = 'prepared'` rows act as the incomplete-batch marker. Startup checks these before cache writes or background workers and refuses to proceed if any remain. A prepare transaction that rolls back has not yet started business or Redis writes and can be retried after restart.
+
+Old undo is pruned only after all writes and the final `committed` update succeed. Undo maintenance failure only warns; the next successful batch retries maintenance without replaying the completed batch.
+
+For an incomplete batch, inspect the logged range and actual PostgreSQL/Redis state, then recover a consistent snapshot or use another verified manual recovery procedure. Do not simply remove prepared rows or mark them committed. Automatic recovery and independent reward-consumer, mempool, and rollback failures are outside this change. Keep the existing single-writer deployment.

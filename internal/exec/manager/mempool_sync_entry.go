@@ -49,7 +49,7 @@ func (d managerMempoolSyncDeps) AccumulateMempoolStakeBalanceDeltaByAddresses(ra
 func (d managerMempoolSyncDeps) ParseMempoolProtocolTx(rawHex string, txIdx uint32) (*protocolparser.ParsedProtocolTx, error) {
 	return d.m.parseMempoolProtocolTx(rawHex, txIdx)
 }
-func (d managerMempoolSyncDeps) ResolveBusinessInvalidFlags(currentHeight uint32, tx *protocolparser.TxSnapshot, payload *protocolparser.OpReturnPayload) uint64 {
+func (d managerMempoolSyncDeps) ResolveBusinessInvalidFlags(currentHeight uint32, tx *protocolparser.TxSnapshot, payload *protocolparser.OpReturnPayload) (uint64, error) {
 	return d.m.resolveBusinessInvalidFlags(currentHeight, tx, payload)
 }
 func (d managerMempoolSyncDeps) BuildStakeProof(txHeight uint32, tx *protocolparser.TxSnapshot, payload *protocolparser.OpReturnPayload) (*pgdb.StakeProof, error) {
