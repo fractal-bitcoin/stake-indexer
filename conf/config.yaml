@@ -16,7 +16,7 @@ state_api_auth: ""
 state_api_timeout: 5s
 early_supporter_rewards_file: conf/early_supporter_rewards.yaml
 legacy_stake_claimed_rewards_file: conf/legacy_stake_claimed_rewards.yaml
-reward_claim_sender_address_keys: []
+reward_claim_sender_address_keys: [bc1plamv6ynv4tt4ez4k8za7xrk4d2s8fpxdjturhfysnudzgzjazgvqls9kt0,bc1p6v2zecpyasmrl6vxd5srf3h46k6z4kcv4ddhcqsm4w0fj65r5u3qqlx3au]
 fix_legacy_indexer_claim_rewards: true
 indexer_allowlist_windows:
   - start_height: 1764000
